@@ -285,8 +285,32 @@ $rolePolicyFile = New-TempJsonFile @{
             Action   = @("s3:PutObject")
             Resource = @(
                 "arn:aws:s3:::$CuratedBucket/*",
-                "arn:aws:s3:::$QuarantineBucket/*"
+                "arn:aws:s3:::$QuarantineBucket/*",
+                "arn:aws:s3:::$MetadataBucket/serving/*"
             )
+        },
+        @{
+            Effect   = "Allow"
+            Action   = @("s3:GetObject", "s3:DeleteObject")
+            Resource = @(
+                "arn:aws:s3:::$CuratedBucket/*/batch-*/*",
+                "arn:aws:s3:::$QuarantineBucket/*/batch-*/*"
+            )
+        },
+        @{
+            Effect   = "Allow"
+            Action   = @("glue:CreatePartition", "glue:GetPartition", "glue:GetTable")
+            Resource = @(
+                "arn:aws:glue:${Region}:${AccountId}:catalog",
+                "arn:aws:glue:${Region}:${AccountId}:database/$GlueDatabase",
+                "arn:aws:glue:${Region}:${AccountId}:table/$GlueDatabase/$CuratedTable"
+            )
+        },
+        @{
+            Effect    = "Allow"
+            Action    = @("cloudwatch:PutMetricData")
+            Resource  = "*"
+            Condition = @{ StringEquals = @{ "cloudwatch:namespace" = "StreamForge/Pipeline" } }
         },
         @{
             Effect   = "Allow"
@@ -415,12 +439,6 @@ if (Test-AwsCall glue get-job --job-name $GlueJobName --region $Region) {
         --description "Phase 3 StreamForge curated transformation job" | Out-Null
 }
 
-$jobRunId = aws glue start-job-run --job-name $GlueJobName --region $Region --query "JobRunId" --output text
-if ($LASTEXITCODE -ne 0) {
-    throw "Failed to start Glue job $GlueJobName"
-}
-Wait-GlueJobRun -JobName $GlueJobName -JobRunId $jobRunId
-
 $createCuratedTableQuery = @"
 CREATE EXTERNAL TABLE IF NOT EXISTS $GlueDatabase.$CuratedTable (
   customer_id STRING,
@@ -446,7 +464,6 @@ STORED AS PARQUET
 LOCATION 's3://$CuratedBucket/$CuratedPrefix/'
 "@
 
-$repairQuery = "MSCK REPAIR TABLE $GlueDatabase.$CuratedTable"
 $verifyQuery = @"
 SELECT source_filename, COUNT(*) AS row_count, MAX(sales_category) AS sample_sales_category
 FROM $GlueDatabase.$CuratedTable
@@ -455,12 +472,15 @@ ORDER BY source_filename
 "@
 
 $createId = Invoke-AthenaQuery -Query $createCuratedTableQuery -Database $GlueDatabase
-$repairId = Invoke-AthenaQuery -Query $repairQuery -Database $GlueDatabase
+$jobRunId = aws glue start-job-run --job-name $GlueJobName --region $Region --query "JobRunId" --output text
+if ($LASTEXITCODE -ne 0) {
+    throw "Failed to start Glue job $GlueJobName"
+}
+Wait-GlueJobRun -JobName $GlueJobName -JobRunId $jobRunId
 $verifyId = Invoke-AthenaQuery -Query $verifyQuery -Database $GlueDatabase
 $verifyResults = aws athena get-query-results --region $Region --query-execution-id $verifyId
 
 Write-Host "Glue job run complete: $jobRunId"
 Write-Host "Curated table query id: $createId"
-Write-Host "Partition repair query id: $repairId"
 Write-Host "Verification query id: $verifyId"
 Write-Output $verifyResults

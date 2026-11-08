@@ -120,6 +120,7 @@ def package_database_loader(output_path: Path) -> None:
 
         for filename in DATABASE_LOADER_SOURCE_FILES:
             shutil.copy2(source_directory / filename, staging_directory / filename)
+        shutil.copy2(REPOSITORY_ROOT / "scripts" / "bootstrap_schema.py", staging_directory)
         schema_directory = staging_directory / "database"
         schema_directory.mkdir()
         for filename in DATABASE_SCHEMA_FILES:

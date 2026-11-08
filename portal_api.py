@@ -528,7 +528,7 @@ def pipeline(event: dict[str, Any], s3: Any) -> dict[str, Any]:
             "status": "not-deployed" if not _env("AURORA_CLUSTER_ARN") else "idle",
             "detail": "Phase 5 is not deployed in this environment"
             if not _env("AURORA_CLUSTER_ARN")
-            else "Schema deployed; no loader wired, so the pipeline does not write to it",
+            else "Serving database configured; inspect batch audit logs to verify loads",
         },
     ]
 

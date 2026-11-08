@@ -3,7 +3,7 @@
 The Phase 5 serving layer loads the Phase 3 curated Parquet dataset into an
 Amazon Aurora PostgreSQL database so dashboards, applications, and reporting can
 query production-ready, indexed, transactional tables. It integrates with the
-existing pipeline without changing Phases 1–4.
+existing pipeline through a manifest written after Glue commits each batch.
 
 See [ADR 005](adr/005-aurora-serverless-v2-serving-layer.md) for the engine,
 networking, and driver decisions, and
@@ -14,20 +14,18 @@ networking, and driver decisions, and
 ```mermaid
 flowchart LR
     Curated["Curated Parquet S3"] --> Glue["Phase 3 batch manifest"]
-    Glue --> EB["EventBridge (Curated Batch Ready)"]
-    EB --> Loader["Database Loader Lambda (in VPC)"]
-    Secrets["Secrets Manager\n(RDS-managed secret)"] --> Loader
-    Loader -->|"pg8000 / 5432"| Aurora[("Aurora PostgreSQL\nServerless v2")]
+    Glue --> EB["S3 Object Created via EventBridge"]
+    EB --> Loader["Database Loader Lambda"]
+    Secrets["RDS-managed secret"] --> DataAPI["RDS Data API"]
+    Loader --> DataAPI
+    DataAPI --> Aurora[("Aurora PostgreSQL Serverless v2")]
     Loader --> SNS["Phase 4 SNS alerts"]
     Loader --> CW["CloudWatch logs / metrics"]
     Aurora --> Serve["Dashboards / Apps / Reporting"]
 
     subgraph VPC["Private VPC (no NAT)"]
-        Loader
         Aurora
-        Endpoints["VPC endpoints:\nS3 · Secrets · KMS · Logs · STS"]
     end
-    Loader -. HTTPS .-> Endpoints
 ```
 
 ### Schemas and tables
@@ -43,7 +41,7 @@ flowchart LR
 DDL lives in `database/schema.sql`, `database/indexes.sql`, and
 `database/constraints.sql`. Indexes cover the business keys `customer_id`,
 `batch_id`, and `processed_timestamp`. Terraform packages these scripts with
-the private loader and invokes its idempotent bootstrap after Aurora is ready.
+the loader and invokes its idempotent bootstrap after Aurora is ready.
 
 Column names mirror the Phase 3 curated dataset produced by
 `jobs/transform_helpers.py`; the Phase 3 `phase3_batch_id` is the Phase 5
@@ -53,7 +51,7 @@ Column names mirror the Phase 3 curated dataset produced by
 
 ```mermaid
 flowchart TD
-    A["Curated Batch Ready event"] --> M["Read batch manifest + verify checksum"]
+    A["Serving manifest created"] --> M["Read batch manifest + verify checksum"]
     M --> B["Read listed Parquet objects (DuckDB)"]
     B --> C{"Batch already SUCCESS?"}
     C -- yes --> Skip["Log SKIPPED · stop"]
@@ -71,8 +69,8 @@ flowchart TD
 Never load directly into production: curated → staging → validate → MERGE →
 production. The upsert uses `INSERT ... ON CONFLICT (customer_id) DO UPDATE`
 (the portable PostgreSQL MERGE idiom; `sql/merge.sql` also documents the
-SQL:2003 `MERGE`). Reserved loader concurrency of 1 serialises a batch's
-multiple Parquet part-file events; idempotency turns the extras into no-ops.
+SQL:2003 `MERGE`). Reserved loader concurrency of 1 serialises transactions;
+redelivered manifest events skip batches already marked `SUCCESS`.
 
 ## Transaction flow
 
@@ -133,17 +131,14 @@ production. Any failed invariant aborts the transaction. Queries are in
 
 ## Security
 
-- Aurora is KMS-encrypted (storage + the RDS-managed secret) and private to the
-  VPC; only the loader security group may reach it on 5432.
-- The loader reads credentials from Secrets Manager at runtime — never from code
-  or plaintext environment variables.
-- IAM is least-privilege: read curated/metadata objects, read the one cluster
-  secret, use the CMK, publish to the alert topic, send to its DLQ, and manage
-  its own VPC ENIs (`AWSLambdaVPCAccessExecutionRole`).
+- Aurora and its RDS-managed secret are KMS-encrypted. Aurora stays private;
+  the loader uses the Data API instead of a PostgreSQL port.
+- IAM scopes the loader to the cluster, its secret, curated files and serving
+  manifests, the alert topic, and the dead-letter queue.
 
 ## Performance tuning
 
-- `pg8000` connection is cached across warm invocations (connection reuse).
+- The Data API groups staging inserts into parameterized batches.
 - Batch upserts run as set-based `INSERT ... SELECT ... ON CONFLICT` statements.
 - Indexes cover `customer_id`, `batch_id`, and `processed_timestamp`.
 - `staging.customers` is UNLOGGED for load throughput.
@@ -157,10 +152,11 @@ capacity/connections, and DLQ depth. Alarms (loader errors, duration,
 DLQ messages, excessive failed records) publish to the existing Phase 4 SNS
 topic.
 
-## Deployment (code + IaC; offline-validated)
+## Deployment
 
-Phase 5 is delivered as Terraform + Lambda + SQL, validated offline (no live
-apply), consistent with earlier phases.
+Terraform publishes both Glue scripts and the Lambda archive. On an existing
+installation, review the dev catalog cutover before applying, then follow the
+smoke test in the loader runbook.
 
 ```powershell
 # 1. Build the loader archive (Linux-compatible wheels)

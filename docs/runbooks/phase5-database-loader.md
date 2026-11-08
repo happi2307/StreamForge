@@ -19,24 +19,38 @@ One of the Phase 5 alarms enters `ALARM`:
 3. Query the audit tables (see `sql/audit_queries.sql`):
    - Failed batches: `status = 'FAILED'` in `audit.batch_metadata`.
    - Rejected rows: `audit.load_errors` for the `batch_id`.
-4. If the error mentions connectivity/timeouts, check the Aurora cluster status,
-   the `ServerlessDatabaseCapacity`/`DatabaseConnections` widgets, and that the
-   loader security group can still reach Aurora on 5432.
-5. If the error mentions `AccessDenied`/`Secrets`/`KMS`, confirm the loader role
-   can read the RDS-managed secret and use the KMS key, and that the Secrets
-   Manager / KMS VPC endpoints are healthy.
+4. Check that the Aurora Data API is enabled and the writer can resume from
+   auto-pause. The loader retries `DatabaseResumingException` for up to 45 seconds.
+5. For permissions errors, check the loader role's Data API permissions on the
+   cluster, access to the RDS-managed secret, and KMS permissions.
 
 ## Recover
 
-- **Transient failure (Aurora scaling / connection):** the batch rolled back
-  cleanly and is marked `FAILED`; no partial data was written. Re-drive it by
-  replaying the `Curated Batch Ready` event or its DLQ message. Idempotency
-  skips any batch already `SUCCESS`.
-- **Data failure (validation):** inspect `audit.load_errors`, correct the
-  upstream curated data if needed, then replay. Do not hand-edit `analytics`
-  tables — the loader is the only writer.
+- **Transient failure (Aurora scaling / connection):** invoke the loader with
+  the original S3 Object Created event from the DLQ after fixing the cause.
+  Transactions prevent partial loads; an already-successful batch is skipped.
+- **Data failure (validation):** inspect `audit.load_errors` and upload a
+  corrected source file as a new batch. Leave completed manifests and their
+  Parquet files intact.
 - **Poison event:** if a DLQ message cannot be processed, capture it for
   analysis and delete it once the underlying batch has been reloaded.
+
+## First dev rollout
+
+If the loader is still attached to the old VPC, apply a reviewed loader-only
+plan first. Keep its VPC policy and security group until Lambda has released
+the old network interfaces, then refresh and apply the remaining plan.
+
+1. Review the dev Terraform plan. Keep the new `customers-v2` S3 prefix and
+   `customers_curated_v2` table separate from the old append-only data. The old
+   catalog entry is replaced; its S3 objects are retained. Check that Aurora
+   and the data buckets are not replaced.
+2. After apply, upload a small CSV with a unique name. Wait for the Glue run and
+   check that its `serving/batches/` manifest lists only Parquet files.
+3. Query the new Athena table by batch ID. In Aurora, compare the accepted rows
+   with `analytics.sales` and verify one `SUCCESS` in `audit.batch_metadata`.
+4. Re-run Glue and replay the same loader event. The batch must keep the same
+   Parquet object count and Aurora sales row count; the loader logs `SKIPPED`.
 
 ## Escalate
 

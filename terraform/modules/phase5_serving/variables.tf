@@ -44,12 +44,6 @@ variable "db_name" {
   default     = "streamforge"
 }
 
-variable "db_schema" {
-  description = "Primary schema passed to the loader (documentation/config only)."
-  type        = string
-  default     = "analytics"
-}
-
 variable "db_master_username" {
   description = "Aurora master username (password is managed in Secrets Manager)."
   type        = string
@@ -57,9 +51,9 @@ variable "db_master_username" {
 }
 
 variable "db_engine_version" {
-  description = "Aurora PostgreSQL engine version. Scale-to-zero needs 16.3 or newer; 16.6 is not a published version."
+  description = "Aurora PostgreSQL engine version."
   type        = string
-  default     = "17.7"
+  default     = "17.9"
 }
 
 variable "serverless_min_acu" {
@@ -72,18 +66,6 @@ variable "seconds_until_auto_pause" {
   description = "Idle seconds before a min_capacity 0 cluster pauses. Ignored unless serverless_min_acu is 0."
   type        = number
   default     = 300
-}
-
-variable "enable_vpc_endpoints" {
-  description = "Create the five interface endpoints the in-VPC loader needs. About $36/month; not required by the RDS Data API path the portal uses."
-  type        = bool
-  default     = true
-}
-
-variable "enable_data_api" {
-  description = "Expose the RDS Data API so callers can query without VPC access."
-  type        = bool
-  default     = true
 }
 
 variable "serverless_max_acu" {
@@ -118,11 +100,6 @@ variable "curated_bucket_name" {
 
 variable "curated_bucket_arn" {
   description = "ARN of the Phase 3 curated bucket."
-  type        = string
-}
-
-variable "curated_bucket_id" {
-  description = "ID of the curated bucket (for the EventBridge notification)."
   type        = string
 }
 

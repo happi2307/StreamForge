@@ -5,9 +5,12 @@ on:
     paths:
       - terraform/**
       - lambda/**
+      - jobs/**
+      - database/**
       - web/**
       - dashboard_api.py
       - scripts/package_lambdas.py
+      - scripts/bootstrap_schema.py
       - .github/workflows/terraform-plan.yml
   workflow_dispatch:
 

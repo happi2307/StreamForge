@@ -64,16 +64,6 @@ variable "glue_job_max_concurrent_runs" {
   default     = 1
 }
 
-variable "glue_job_script_location" {
-  description = "S3 URI of the deployed Glue job script."
-  type        = string
-}
-
-variable "glue_job_extra_py_files" {
-  description = "S3 URI of the extra Python package ZIP used by the Glue job."
-  type        = string
-}
-
 variable "athena_workgroup_name" {
   description = "Name of the Phase 3 Athena workgroup."
   type        = string
@@ -189,7 +179,7 @@ variable "tags" {
 }
 
 variable "enable_auto_etl" {
-  description = "Start the curated transform automatically when Phase 1 writes clean output."
+  description = "Start the curated transform when Phase 1 writes its completion manifest."
   type        = bool
   default     = true
 }

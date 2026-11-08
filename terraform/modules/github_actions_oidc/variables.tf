@@ -53,6 +53,11 @@ variable "worker_role_names" {
   type        = list(string)
 }
 
+variable "schema_loader_function_name" {
+  description = "Lambda that Terraform invokes to bootstrap the serving schema."
+  type        = string
+}
+
 variable "tags" {
   description = "Tags applied to IAM resources."
   type        = map(string)

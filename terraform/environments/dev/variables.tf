@@ -272,18 +272,6 @@ variable "phase3_glue_job_description" {
   default     = ""
 }
 
-variable "phase3_glue_job_script_location" {
-  description = "S3 URI of the deployed Phase 3 Glue job script."
-  type        = string
-  default     = "s3://streamforge-metadata-ACCOUNTID-us-east-1/glue-assets/phase3/transform_job.py"
-}
-
-variable "phase3_glue_job_extra_py_files" {
-  description = "S3 URI of the extra Python package ZIP used by the Phase 3 Glue job."
-  type        = string
-  default     = "s3://streamforge-metadata-ACCOUNTID-us-east-1/glue-assets/phase3/jobs_package.zip"
-}
-
 variable "phase3_athena_workgroup_name" {
   description = "Name of the Phase 3 Athena workgroup."
   type        = string
@@ -299,13 +287,13 @@ variable "phase3_athena_workgroup_description" {
 variable "phase3_curated_table_name" {
   description = "Name of the Phase 3 curated Glue table."
   type        = string
-  default     = "customers_curated"
+  default     = "customers_curated_v2"
 }
 
 variable "phase3_curated_prefix" {
   description = "Curated prefix used by the Phase 3 dataset and Glue job."
   type        = string
-  default     = "customers"
+  default     = "customers-v2"
 }
 
 variable "phase3_pipeline_version" {
@@ -387,12 +375,6 @@ variable "phase5_db_name" {
   default     = "streamforge"
 }
 
-variable "phase5_db_schema" {
-  description = "Primary analytics schema passed to the Phase 5 loader."
-  type        = string
-  default     = "analytics"
-}
-
 variable "phase5_vpc_cidr" {
   description = "CIDR block for the private Phase 5 VPC."
   type        = string
@@ -403,12 +385,6 @@ variable "phase5_subnet_cidrs" {
   description = "Private subnet CIDRs for the Phase 5 VPC (one per AZ, min two)."
   type        = list(string)
   default     = ["10.20.1.0/24", "10.20.2.0/24"]
-}
-
-variable "phase5_enable_vpc_endpoints" {
-  description = "Five interface endpoints for the in-VPC loader, about $36/month. The portal reads Aurora via the Data API and does not need them."
-  type        = bool
-  default     = false
 }
 
 variable "phase5_serverless_min_acu" {

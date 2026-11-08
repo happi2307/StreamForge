@@ -248,18 +248,6 @@ variable "phase3_glue_job_description" {
   default     = ""
 }
 
-variable "phase3_glue_job_script_location" {
-  description = "S3 URI of the deployed Phase 3 Glue job script."
-  type        = string
-  default     = "s3://streamforge-prod-metadata-ACCOUNTID-us-east-1/glue-assets/phase3/transform_job.py"
-}
-
-variable "phase3_glue_job_extra_py_files" {
-  description = "S3 URI of the extra Python package ZIP used by the Phase 3 Glue job."
-  type        = string
-  default     = "s3://streamforge-prod-metadata-ACCOUNTID-us-east-1/glue-assets/phase3/jobs_package.zip"
-}
-
 variable "phase3_athena_workgroup_name" {
   description = "Name of the Phase 3 Athena workgroup."
   type        = string

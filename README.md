@@ -288,14 +288,19 @@ terraform state push errored.tfstate
 
 ### Aurora schema
 
-The loader Lambda normally applies the DDL from inside the VPC, which requires
-interface endpoints. With those disabled, use the Data API instead:
+Terraform invokes the loader to apply the idempotent schema through the RDS
+Data API. For manual recovery:
 
 ```bash
 python scripts/bootstrap_schema.py
 ```
 
 Idempotent; "already exists" is treated as success.
+
+For an existing dev deployment, keep `phase3_curated_prefix = "customers-v2"`
+and `phase3_curated_table_name = "customers_curated_v2"`. The new prefix keeps the
+backfill separate from legacy Parquet. Review the catalog table replacement in
+the plan; existing S3 files stay in place. See the [loader runbook](docs/runbooks/phase5-database-loader.md) for the smoke test.
 
 ---
 
@@ -315,11 +320,9 @@ Two decisions keep the serving layer cheap:
 
 - **`min_capacity = 0` with auto-pause.** The default 0.5 ACU floor bills
   continuously, roughly $45/month for an idle cluster. Scale-to-zero needs
-  Aurora PostgreSQL 16.3 or newer; the module defaults to 17.7.
-- **The RDS Data API instead of in-VPC access.** Callers reach Aurora over IAM
-  without sitting inside the VPC, so the read path needs none of the five
-  interface endpoints at ~$7.30/month each. `enable_vpc_endpoints` is off by
-  default in dev.
+  a supported Aurora version; the module defaults to PostgreSQL 17.9.
+- **The RDS Data API instead of in-VPC access.** The loader and portal reach
+  private Aurora over IAM without interface endpoints or a NAT gateway.
 
 Together these take the serving layer from about $81/month to the cost of
 Aurora alone. The VPC, subnets and security groups were never the expense.

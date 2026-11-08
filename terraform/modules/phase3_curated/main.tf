@@ -55,14 +55,25 @@ data "aws_iam_policy_document" "job_data_access" {
     resources = [
       "${var.curated_bucket_arn}/*",
       "${var.quarantine_bucket_arn}/*",
-      "${var.metadata_bucket_arn}/serving/batches/*",
+      "${var.metadata_bucket_arn}/serving/*",
     ]
   }
 
   statement {
-    effect    = "Allow"
-    actions   = ["events:PutEvents"]
-    resources = ["arn:${data.aws_partition.current.partition}:events:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:event-bus/default"]
+    actions = ["s3:GetObject", "s3:DeleteObject"]
+    resources = [
+      "${var.curated_bucket_arn}/*/batch-*/*",
+      "${var.quarantine_bucket_arn}/*/batch-*/*",
+    ]
+  }
+
+  statement {
+    actions = ["glue:CreatePartition", "glue:GetPartition", "glue:GetTable"]
+    resources = [
+      "arn:${data.aws_partition.current.partition}:glue:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:catalog",
+      "arn:${data.aws_partition.current.partition}:glue:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:database/${var.glue_database_name}",
+      "arn:${data.aws_partition.current.partition}:glue:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:table/${var.glue_database_name}/${var.curated_table_name}",
+    ]
   }
 
   statement {
@@ -147,6 +158,21 @@ resource "aws_glue_security_configuration" "this" {
   }
 }
 
+resource "aws_s3_object" "glue_assets" {
+  for_each = toset(["transform_job.py", "transform_helpers.py"])
+
+  bucket                 = var.metadata_bucket_name
+  key                    = "glue-assets/phase3/${filesha256("${path.module}/../../../jobs/${each.key}")}/${each.key}"
+  source                 = "${path.module}/../../../jobs/${each.key}"
+  server_side_encryption = "aws:kms"
+  kms_key_id             = var.kms_key_arn
+  tags                   = var.tags
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
 resource "aws_glue_job" "this" {
   #checkov:skip=CKV_AWS_195: The job explicitly references aws_glue_security_configuration.this; this static check does not resolve the Terraform reference.
   name                   = var.glue_job_name
@@ -164,7 +190,7 @@ resource "aws_glue_job" "this" {
 
   command {
     name            = "glueetl"
-    script_location = var.glue_job_script_location
+    script_location = "s3://${var.metadata_bucket_name}/${aws_s3_object.glue_assets["transform_job.py"].key}"
     python_version  = "3"
   }
 
@@ -173,7 +199,7 @@ resource "aws_glue_job" "this" {
     "--CURATED_BUCKET"                   = var.curated_bucket_name
     "--PIPELINE_VERSION"                 = var.pipeline_version
     "--enable-metrics"                   = "true"
-    "--extra-py-files"                   = var.glue_job_extra_py_files
+    "--extra-py-files"                   = "s3://${var.metadata_bucket_name}/${aws_s3_object.glue_assets["transform_helpers.py"].key}"
     "--MAX_INVALID_PERCENT"              = var.max_invalid_percent
     "--CURATED_PREFIX"                   = var.curated_prefix
     "--QUARANTINE_BUCKET"                = var.quarantine_bucket_name
@@ -195,6 +221,7 @@ resource "aws_glue_job" "this" {
   depends_on = [
     aws_iam_role_policy_attachment.glue_service_role,
     aws_iam_role_policy.job_data_access,
+    aws_glue_catalog_table.curated,
   ]
 }
 
@@ -316,11 +343,6 @@ resource "aws_glue_catalog_table" "curated" {
       type = "string"
     }
 
-    skewed_info {
-      skewed_column_names               = []
-      skewed_column_values              = []
-      skewed_column_value_location_maps = {}
-    }
   }
 
   partition_keys {
@@ -339,6 +361,7 @@ resource "aws_glue_catalog_table" "curated" {
   }
 
   lifecycle {
+    create_before_destroy = true
     ignore_changes = [
       owner,
       parameters["transient_lastDdlTime"],
@@ -347,17 +370,17 @@ resource "aws_glue_catalog_table" "curated" {
 }
 
 # ---------------------------------------------------------------------------
-# Automatic ETL — clean-bucket writes start the Glue job
+# Automatic ETL — completed Phase 1 manifests start the Glue job
 #
 # EventBridge has no native "start Glue job" target, so the job hangs off a Glue
 # workflow with an EVENT trigger, which EventBridge can start directly. That
 # avoids introducing a Lambda whose only purpose is to call start_job_run.
 # ---------------------------------------------------------------------------
 
-resource "aws_s3_bucket_notification" "clean_eventbridge" {
+resource "aws_s3_bucket_notification" "metadata_eventbridge" {
   count = var.enable_auto_etl ? 1 : 0
 
-  bucket      = var.clean_bucket_name
+  bucket      = var.metadata_bucket_name
   eventbridge = true
 }
 
@@ -365,7 +388,7 @@ resource "aws_glue_workflow" "curated" {
   count = var.enable_auto_etl ? 1 : 0
 
   name                = "${var.glue_job_name}-workflow"
-  description         = "Runs the curated transform when Phase 1 writes clean output."
+  description         = "Runs the curated transform after Phase 1 commits its manifest."
   max_concurrent_runs = 1
   tags                = var.tags
 }
@@ -382,7 +405,7 @@ resource "aws_glue_trigger" "curated_on_clean_write" {
     job_name = aws_glue_job.this.name
   }
 
-  # The job reprocesses every manifest, so one run covers N uploads. Batching
+  # The job picks up pending manifests, so one run covers N uploads. Batching
   # coalesces a burst into a single run instead of racing the job's concurrency
   # limit; a lone upload still starts within batch_window seconds.
   event_batching_condition {
@@ -435,13 +458,14 @@ resource "aws_cloudwatch_event_rule" "clean_objects" {
   count = var.enable_auto_etl ? 1 : 0
 
   name        = "${var.glue_job_name}-clean-writes"
-  description = "Phase 1 clean output starts the curated transform."
+  description = "Phase 1 completion manifests start the curated transform."
 
   event_pattern = jsonencode({
     source        = ["aws.s3"]
     "detail-type" = ["Object Created"]
     detail = {
-      bucket = { name = [var.clean_bucket_name] }
+      bucket = { name = [var.metadata_bucket_name] }
+      object = { key = [{ wildcard = "${trim(var.metadata_prefix, "/")}/*.json" }] }
     }
   })
 
@@ -455,4 +479,6 @@ resource "aws_cloudwatch_event_target" "curated_workflow" {
   target_id = "CuratedGlueWorkflow"
   arn       = aws_glue_workflow.curated[0].arn
   role_arn  = aws_iam_role.etl_events[0].arn
+
+  depends_on = [aws_s3_bucket_notification.metadata_eventbridge, aws_glue_trigger.curated_on_clean_write]
 }

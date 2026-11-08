@@ -11,11 +11,12 @@ from dataclasses import dataclass
 from typing import Any
 
 import boto3
+from botocore.exceptions import ClientError
 
 try:
-    from jobs.transform_helpers import should_fail_invalid_threshold, transform_record
+    from jobs.transform_helpers import derive_partition_parts, should_fail_invalid_threshold, transform_record
 except ImportError:  # pragma: no cover - used by Glue when helper module is flat
-    from transform_helpers import should_fail_invalid_threshold, transform_record
+    from transform_helpers import derive_partition_parts, should_fail_invalid_threshold, transform_record
 
 
 @dataclass(frozen=True)
@@ -119,13 +120,11 @@ def _write_dataset(
     *,
     destination: str,
     format_name: str,
-    mode: str,
-    partition_columns: list[str],
 ) -> None:
     if not records:
         return
     frame = spark_session.createDataFrame(records)
-    writer = frame.write.mode(mode).partitionBy(*partition_columns)
+    writer = frame.write.mode("overwrite")
     if format_name == "parquet":
         writer = writer.option("compression", "snappy")
     writer.format(format_name).save(destination)
@@ -175,21 +174,24 @@ def build_serving_batch_manifest(
     }
 
 
-def _publish_batch_ready(events_client: Any, *, bucket: str, manifest_key: str, batch_id: str) -> None:
-    response = events_client.put_events(
-        Entries=[
-            {
-                "Source": "streamforge.phase3",
-                "DetailType": "Curated Batch Ready",
-                "Detail": json.dumps(
-                    {"bucket": bucket, "manifest_key": manifest_key, "batch_id": batch_id},
-                    sort_keys=True,
-                ),
-            }
-        ]
-    )
-    if response.get("FailedEntryCount", 0):
-        raise RuntimeError(f"Failed to publish curated batch event: {response['Entries']}")
+def _register_partition(glue: Any, config: JobConfig, parts: dict[str, str], location: str) -> None:
+    table = {"DatabaseName": config.database_name, "TableName": config.curated_table}
+    descriptor = glue.get_table(DatabaseName=config.database_name, Name=config.curated_table)["Table"]["StorageDescriptor"]
+    values = [parts[column] for column in ("year", "month", "day")]
+    try:
+        glue.create_partition(
+            **table,
+            PartitionInput={
+                "Values": values,
+                "StorageDescriptor": {**descriptor, "Location": location},
+            },
+        )
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] != "AlreadyExistsException":
+            raise
+        existing = glue.get_partition(**table, PartitionValues=values)["Partition"]["StorageDescriptor"]["Location"]
+        if existing.rstrip("/") != location.rstrip("/"):
+            raise RuntimeError(f"Catalog partition points to {existing}, expected {location}") from exc
 
 
 def _publish_pipeline_metrics(
@@ -231,14 +233,13 @@ def run_job(config: JobConfig) -> dict[str, int]:
 
     spark = SparkSession.builder.appName("streamforge-phase3").getOrCreate()
     s3_client = boto3.client("s3")
-    events_client = boto3.client("events")
-
-    curated_records: list[dict[str, Any]] = []
-    quarantined_records: list[dict[str, Any]] = []
-    ready_batches: list[tuple[str, dict[str, Any]]] = []
-    curated_destination = (
-        f"s3://{config.curated_bucket}/{config.curated_prefix}/".rstrip("/") + "/"
-    )
+    glue = boto3.client("glue")
+    completed = {
+        key for prefix in ("serving/batches", "serving/skipped")
+        for key in _list_object_keys(s3_client, config.metadata_bucket, prefix)
+    }
+    stats = {"rows_read": 0, "rows_written": 0, "rows_quarantined": 0}
+    failed_batches = []
 
     for manifest_key in _list_manifest_keys(
         s3_client, config.metadata_bucket, config.metadata_prefix
@@ -248,11 +249,19 @@ def run_job(config: JobConfig) -> dict[str, int]:
             f"{config.input_prefix}/"
         ):
             continue
-        rows = _read_csv_rows(s3_client, config.input_bucket, manifest["clean_key"])
-        # Reuse the immutable Phase 1 batch identity so a Glue replay cannot
-        # create a second serving-layer batch for the same source object.
         batch_id = str(manifest["phase1_batch_id"])
+        ready_key = f"serving/batches/{batch_id}.json"
+        skipped_key = f"serving/skipped/{batch_id}.json"
+        if ready_key in completed or skipped_key in completed:
+            continue
+        if not batch_id or not all(char.isascii() and (char.isalnum() or char in "-_") for char in batch_id):
+            raise ValueError("Invalid Phase 1 batch ID")
+
+        rows = _read_csv_rows(s3_client, config.input_bucket, manifest["clean_key"])
+        parts = derive_partition_parts(manifest["event_timestamp"])
+        partition = "/".join(f"{key}={value}" for key, value in parts.items())
         batch_curated: list[dict[str, Any]] = []
+        batch_quarantined: list[dict[str, Any]] = []
         for row in rows:
             curated, quarantined = transform_record(
                 row,
@@ -262,84 +271,63 @@ def run_job(config: JobConfig) -> dict[str, int]:
                 phase3_batch_id=batch_id,
             )
             if curated is not None:
-                curated_records.append(curated)
-                batch_curated.append(curated)
+                batch_curated.append({key: value for key, value in curated.items() if key not in parts})
             if quarantined is not None:
-                quarantined_records.append(quarantined)
+                batch_quarantined.append(quarantined)
 
-        if batch_curated:
-            before = set(_list_object_keys(s3_client, config.curated_bucket, config.curated_prefix))
+        for reason in sorted({row["reason"] for row in batch_quarantined}):
+            prefix = f"{config.quarantine_prefix}/reason={reason}/{partition}/batch-{batch_id}".strip("/")
+            _write_dataset(
+                spark, [row for row in batch_quarantined if row["reason"] == reason],
+                destination=f"s3://{config.quarantine_bucket}/{prefix}/", format_name="json",
+            )
+
+        stats["rows_read"] += len(rows)
+        stats["rows_quarantined"] += len(batch_quarantined)
+        failed = should_fail_invalid_threshold(len(batch_quarantined), len(rows), config.max_invalid_percent)
+        if failed:
+            failed_batches.append(batch_id)
+        if failed or not batch_curated:
+            manifest_key = skipped_key
+            batch_manifest = {"phase3_batch_id": batch_id, "status": "QUARANTINED" if failed else "EMPTY"}
+        else:
+            partition_prefix = f"{config.curated_prefix}/{partition}".strip("/")
+            batch_prefix = f"{partition_prefix}/batch-{batch_id}"
             _write_dataset(
                 spark,
                 batch_curated,
-                destination=curated_destination,
+                destination=f"s3://{config.curated_bucket}/{batch_prefix}/",
                 format_name="parquet",
-                mode="append",
-                partition_columns=["year", "month", "day"],
             )
-            object_keys = sorted(
-                set(_list_object_keys(s3_client, config.curated_bucket, config.curated_prefix)) - before
-            )
+            object_keys = [key for key in _list_object_keys(s3_client, config.curated_bucket, batch_prefix)
+                           if key.endswith(".parquet") and not any(part.startswith(("_", ".")) for part in key.split("/"))]
             if not object_keys:
-                raise RuntimeError(f"Phase 3 batch {batch_id} wrote no curated objects")
-            ready_batches.append(
-                (
-                    batch_id,
-                    build_serving_batch_manifest(
-                        batch_id=batch_id,
-                        source_manifest_key=manifest_key,
-                        source_manifest=manifest,
-                        curated_bucket=config.curated_bucket,
-                        curated_object_keys=object_keys,
-                        records=batch_curated,
-                        pipeline_version=config.pipeline_version,
-                    ),
-                )
+                raise RuntimeError(f"Phase 3 batch {batch_id} wrote no Parquet files")
+            _register_partition(glue, config, parts, f"s3://{config.curated_bucket}/{partition_prefix}/")
+            batch_manifest = build_serving_batch_manifest(
+                batch_id=batch_id,
+                source_manifest_key=manifest_key,
+                source_manifest=manifest,
+                curated_bucket=config.curated_bucket,
+                curated_object_keys=object_keys,
+                records=batch_curated,
+                pipeline_version=config.pipeline_version,
             )
+            manifest_key = ready_key
+            stats["rows_written"] += len(batch_curated)
 
-    total_records = len(curated_records) + len(quarantined_records)
-    quarantine_destination = (
-        f"s3://{config.quarantine_bucket}/{config.quarantine_prefix}/".rstrip("/") + "/"
-    )
-    _write_dataset(
-        spark,
-        quarantined_records,
-        destination=quarantine_destination,
-        format_name="json",
-        mode="append",
-        partition_columns=["reason", "year", "month", "day"],
-    )
-
-    stats = {
-        "rows_read": total_records,
-        "rows_written": len(curated_records),
-        "rows_quarantined": len(quarantined_records),
-    }
-    _publish_pipeline_metrics(boto3.client("cloudwatch"), config, stats)
-
-    if should_fail_invalid_threshold(
-        len(quarantined_records), total_records, config.max_invalid_percent
-    ):
-        raise RuntimeError(
-            "Invalid-row threshold exceeded after writing outputs: "
-            f"{len(quarantined_records)} of {total_records} rows quarantined"
-        )
-
-    for batch_id, batch_manifest in ready_batches:
-        manifest_key = f"serving/batches/{batch_id}.json"
+        # The durable completion marker also triggers the loader for a ready batch.
         s3_client.put_object(
             Bucket=config.metadata_bucket,
             Key=manifest_key,
             Body=json.dumps(batch_manifest, sort_keys=True).encode("utf-8"),
             ContentType="application/json",
         )
-        _publish_batch_ready(
-            events_client,
-            bucket=config.metadata_bucket,
-            manifest_key=manifest_key,
-            batch_id=batch_id,
-        )
+        completed.add(manifest_key)
 
+    _publish_pipeline_metrics(boto3.client("cloudwatch"), config, stats)
+    if failed_batches:
+        raise RuntimeError(f"Invalid-row threshold exceeded for batches: {', '.join(failed_batches)}")
     return stats
 
 

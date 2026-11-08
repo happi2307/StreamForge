@@ -209,48 +209,59 @@ def test_process_batch_rolls_back_and_marks_failed(stage):
     assert fake.failed and fake.failed["batch_id"] == "phase3-batch"
 
 
-# -- db.get_secret ----------------------------------------------------------
+def test_data_api_schema_and_batch_share_transaction(monkeypatch):
+    from unittest.mock import Mock
 
-def test_get_secret_parses_json_credentials():
-    class FakeSecrets:
-        def get_secret_value(self, SecretId):  # noqa: N803 - boto3 kwargs
-            return {"SecretString": json.dumps({"username": "u", "password": "p"})}
+    monkeypatch.setenv("DB_CLUSTER_ARN", "cluster")
+    monkeypatch.setenv("DB_SECRET_NAME", "secret")
+    client = Mock()
+    client.begin_transaction.return_value = {"transactionId": "tx"}
+    client.execute_statement.return_value = {}
+    database = db.Database(client)
 
-    creds = db.get_secret("db-secret", FakeSecrets())
-    assert creds == {"username": "u", "password": "p"}
+    database.apply_schema(["CREATE SCHEMA a; CREATE SCHEMA b;"])
+    statements = [call.kwargs for call in client.execute_statement.call_args_list]
+    assert [call["sql"] for call in statements] == ["CREATE SCHEMA a", "CREATE SCHEMA b"]
+    assert all(call["transactionId"] == "tx" for call in statements)
+    client.commit_transaction.assert_called_once_with(resourceArn="cluster", secretArn="secret", transactionId="tx")
+
+    with pytest.raises(ValueError, match="invalid batch"):
+        with database.transaction():
+            database.load_staging([{"customer_id": "101", "sales": 500}] * 101)
+            raise ValueError("invalid batch")
+    chunks = [call.kwargs for call in client.batch_execute_statement.call_args_list]
+    assert [len(chunk["parameterSets"]) for chunk in chunks] == [100, 1]
+    assert all(chunk["transactionId"] == "tx" for chunk in chunks)
+    assert {"name": "sales", "value": {"longValue": 500}} in chunks[0]["parameterSets"][0]
+    client.rollback_transaction.assert_called_once_with(resourceArn="cluster", secretArn="secret", transactionId="tx")
+    assert client.commit_transaction.call_count == 1
 
 
-def test_get_secret_rejects_empty_secret():
-    class FakeSecrets:
-        def get_secret_value(self, SecretId):  # noqa: N803
-            return {}
+def test_data_api_retries_auto_resume(monkeypatch):
+    from unittest.mock import Mock
+    from botocore.exceptions import ClientError
 
-    with pytest.raises(ValueError, match="no SecretString"):
-        db.get_secret("db-secret", FakeSecrets())
-
-
-def test_apply_schema_runs_all_scripts_in_one_transaction():
-    class FakeConnection:
-        def __init__(self):
-            self.calls = []
-
-        def run(self, statement):
-            self.calls.append(statement)
-
-    connection = FakeConnection()
-    db.Database(connection).apply_schema(["CREATE SCHEMA a", "CREATE SCHEMA b"])
-    assert connection.calls == ["BEGIN", "CREATE SCHEMA a", "CREATE SCHEMA b", "COMMIT"]
+    monkeypatch.setenv("DB_CLUSTER_ARN", "cluster")
+    monkeypatch.setenv("DB_SECRET_NAME", "secret")
+    monkeypatch.setattr(db.time, "sleep", lambda _: None)
+    client = Mock()
+    client.execute_statement.side_effect = [
+        ClientError({"Error": {"Code": "DatabaseResumingException"}}, "ExecuteStatement"),
+        {"records": [[{"stringValue": "SUCCESS"}]]},
+    ]
+    assert db.Database(client).get_batch_status("batch") == "SUCCESS"
+    assert client.execute_statement.call_count == 2
 
 
 # -- handler ----------------------------------------------------------------
 
 def test_handler_extracts_batch_ready_event():
     event = {
+        "source": "aws.s3",
         "detail": {
-            "bucket": "metadata",
-            "manifest_key": "serving/batches/phase3-batch.json",
-            "batch_id": "phase3-batch",
-        }
+            "bucket": {"name": "metadata"},
+            "object": {"key": "serving/batches/phase3-batch.json"},
+        },
     }
     assert handler._extract_batch_ready(event) == (
         "metadata", "serving/batches/phase3-batch.json", "phase3-batch"
@@ -269,6 +280,7 @@ def test_handler_loads_object_end_to_end(monkeypatch):
         "phase3_batch_id": "phase3-batch",
         "source_filename": "customers.csv",
         "source_checksum": loader.compute_checksum(rows),
+        "records_written": len(rows),
         "curated_bucket": "curated",
         "curated_object_keys": ["c/x.parquet"],
     }
@@ -283,10 +295,9 @@ def test_handler_loads_object_end_to_end(monkeypatch):
         def publish(self, **kwargs):
             raise AssertionError("SNS should not publish on success")
 
-    clients = {"s3": FakeS3(), "secretsmanager": object(), "sns": FakeSNS()}
+    clients = {"s3": FakeS3(), "rds-data": object(), "sns": FakeSNS()}
     monkeypatch.setattr(handler.boto3, "client", lambda name: clients[name])
     monkeypatch.setattr(handler, "read_parquet_rows", lambda data: rows)
-    monkeypatch.setattr(handler.db_module, "get_connection", lambda client: object())
     monkeypatch.setattr(handler.db_module, "Database", lambda conn: fake_db)
 
     event = {
@@ -304,9 +315,8 @@ def test_handler_loads_object_end_to_end(monkeypatch):
 
 def test_handler_bootstraps_schema(monkeypatch):
     fake_db = FakeDB()
-    clients = {"secretsmanager": object(), "sns": object()}
+    clients = {"rds-data": object(), "sns": object()}
     monkeypatch.setattr(handler.boto3, "client", lambda name: clients[name])
-    monkeypatch.setattr(handler.db_module, "get_connection", lambda client: object())
     monkeypatch.setattr(handler.db_module, "Database", lambda conn: fake_db)
 
     result = handler.lambda_handler({"action": "bootstrap"}, context=None)
@@ -329,6 +339,7 @@ def test_handler_publishes_sns_on_failure(monkeypatch):
         "phase3_batch_id": "phase3-batch",
         "source_filename": "customers.csv",
         "source_checksum": loader.compute_checksum(rows),
+        "records_written": len(rows),
         "curated_bucket": "curated",
         "curated_object_keys": ["c/x.parquet"],
     }
@@ -343,10 +354,9 @@ def test_handler_publishes_sns_on_failure(monkeypatch):
         def publish(self, **kwargs):
             published.update(kwargs)
 
-    clients = {"s3": FakeS3(), "secretsmanager": object(), "sns": FakeSNS()}
+    clients = {"s3": FakeS3(), "rds-data": object(), "sns": FakeSNS()}
     monkeypatch.setattr(handler.boto3, "client", lambda name: clients[name])
     monkeypatch.setattr(handler, "read_parquet_rows", lambda data: rows)
-    monkeypatch.setattr(handler.db_module, "get_connection", lambda client: object())
     monkeypatch.setattr(handler.db_module, "Database", lambda conn: fake_db)
     monkeypatch.setenv("SNS_TOPIC", "arn:aws:sns:us-east-1:1:streamforge-dev-alerts")
 
@@ -364,10 +374,10 @@ def test_handler_publishes_sns_on_failure(monkeypatch):
     assert fake_db.failed is not None
 
 
-# -- parquet round-trip (only if pyarrow is installed) ----------------------
+# -- parquet round-trip ----------------------------------------------------
 
 def test_read_parquet_rows_round_trip(tmp_path):
-    duckdb = pytest.importorskip("duckdb")
+    import duckdb
     path = tmp_path / "customers.parquet"
     connection = duckdb.connect(":memory:")
     try:

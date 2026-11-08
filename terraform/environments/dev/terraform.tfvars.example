@@ -40,7 +40,8 @@ phase3_glue_job_role_name = "streamforge-glue-transform-role"
 phase3_glue_job_inline_policy_name = "streamforge-phase3-data-access"
 phase3_glue_job_name = "streamforge-transform-customers"
 phase3_athena_workgroup_name = "streamforge-phase3"
-phase3_curated_table_name = "customers_curated"
+phase3_curated_table_name = "customers_curated_v2"
+phase3_curated_prefix     = "customers-v2"
 
 # Track B creates the alerting subscription when this optional value is set.
 # The recipient must confirm the subscription email after Terraform applies.

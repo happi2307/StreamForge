@@ -19,7 +19,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import contextlib
 import os
 import tempfile
 from datetime import datetime, timezone
@@ -82,16 +81,21 @@ def structured_log(logger: logging.Logger, level: int = logging.INFO, **fields: 
 def read_parquet_rows(data: bytes) -> list[dict[str, Any]]:
     """Decode curated Parquet ``data`` into a list of row dicts.
 
-    PyArrow is imported lazily so pure helpers remain importable without the
+    DuckDB is imported lazily so pure helpers remain importable without the
     runtime-only Parquet engine.
     """
-    import pyarrow.parquet as pq
-    import io
+    import duckdb
 
-    buffer = io.BytesIO(data)
-    table = pq.read_table(buffer)
-    # Convert to list of dicts
-    return table.to_pylist()
+    descriptor, path = tempfile.mkstemp(suffix=".parquet")
+    try:
+        with os.fdopen(descriptor, "wb") as file:
+            file.write(data)
+        with duckdb.connect(":memory:", config={"threads": 1}) as connection:
+            result = connection.execute("SELECT * FROM read_parquet(?)", [path])
+            columns = [column[0] for column in result.description]
+            return [dict(zip(columns, row)) for row in result.fetchall()]
+    finally:
+        os.unlink(path)
 
 
 def extract_batch_id(rows: Sequence[Mapping[str, Any]]) -> str:
@@ -262,7 +266,10 @@ def process_batch(
             )
     except Exception as exc:  # noqa: BLE001 - surfaced after audit + alert
         # The transaction has rolled back; record the failure in its own txn.
-        db.mark_failed(batch_id, source_file=source_file, error_message=str(exc))
+        try:
+            db.mark_failed(batch_id, source_file=source_file, error_message=str(exc))
+        except Exception:
+            logger.exception("Could not write failure audit for batch %s", batch_id)
         structured_log(
             logger,
             level=logging.ERROR,

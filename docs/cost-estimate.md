@@ -61,13 +61,11 @@ continuously — roughly $45/month for a cluster doing nothing. It now defaults 
 `0` with `seconds_until_auto_pause`, so an idle cluster pauses. Measured on this
 account, a scale-to-zero Aurora cluster cost **$0.51 over 11 days**.
 
-The second saving is the **RDS Data API** (`enable_data_api`). Callers reach
-Aurora over IAM without being inside the VPC, so a read-only path such as the
-portal needs none of the five interface endpoints the in-VPC loader requires.
-Those endpoints are about $7.30/month each.
+The loader and portal use the **RDS Data API** to reach private Aurora over
+IAM. Neither needs paid interface endpoints or a NAT gateway.
 
-Scale-to-zero requires Aurora PostgreSQL 16.3 or newer; the module defaults to
-16.6.
+Scale-to-zero requires a supported Aurora version. The module defaults to
+Aurora PostgreSQL 17.9.
 
 ## Controls
 

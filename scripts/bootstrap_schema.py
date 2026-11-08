@@ -1,9 +1,7 @@
 """Apply the Phase 5 schema to Aurora through the RDS Data API.
 
-The loader Lambda normally does this from inside the VPC, but that path needs
-the five interface endpoints (~$36/month) purely so it can reach Secrets
-Manager. With `enable_vpc_endpoints = false` the Data API does the same job
-from outside the VPC at no cost.
+Terraform normally invokes the loader to apply the same DDL over the Data API.
+Run this script for manual recovery or to reapply the schema.
 
 The DDL is idempotent, so re-running is safe.
 

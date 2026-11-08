@@ -200,8 +200,6 @@ module "phase3_curated" {
   glue_job_inline_policy_name  = var.phase3_glue_job_inline_policy_name
   glue_job_name                = var.phase3_glue_job_name
   glue_job_description         = var.phase3_glue_job_description
-  glue_job_script_location     = replace(var.phase3_glue_job_script_location, "ACCOUNTID", data.aws_caller_identity.current.account_id)
-  glue_job_extra_py_files      = replace(var.phase3_glue_job_extra_py_files, "ACCOUNTID", data.aws_caller_identity.current.account_id)
   athena_workgroup_name        = var.phase3_athena_workgroup_name
   athena_workgroup_description = var.phase3_athena_workgroup_description
   athena_results_bucket_name   = module.buckets["athena_results"].bucket_name

@@ -218,6 +218,12 @@ data "aws_iam_policy_document" "keys_and_iam" {
 
 data "aws_iam_policy_document" "runtime_and_observability" {
   statement {
+    sid       = "BootstrapServingSchema"
+    actions   = ["lambda:InvokeFunction"]
+    resources = ["arn:${data.aws_partition.current.partition}:lambda:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:function:${var.schema_loader_function_name}"]
+  }
+
+  statement {
     sid    = "ManageStreamForgeLambdas"
     effect = "Allow"
     actions = [
@@ -347,11 +353,15 @@ data "aws_iam_policy_document" "analytics_and_dashboard" {
       "athena:GetWorkGroup",
       "athena:ListTagsForResource",
       "athena:UpdateWorkGroup",
+      "glue:CreateTable",
+      "glue:DeleteTable",
       "glue:GetCatalogImportStatus",
       "glue:GetCrawler",
       "glue:GetDatabase",
       "glue:GetJob",
       "glue:GetTable",
+      "glue:GetTrigger",
+      "glue:GetWorkflow",
       "glue:GetTags",
       "glue:TagResource",
       "glue:UntagResource",
@@ -359,6 +369,8 @@ data "aws_iam_policy_document" "analytics_and_dashboard" {
       "glue:UpdateJob",
       "glue:UpdateSecurityConfiguration",
       "glue:UpdateTable",
+      "glue:UpdateTrigger",
+      "glue:UpdateWorkflow",
     ]
     resources = [
       "arn:${data.aws_partition.current.partition}:athena:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:workgroup/streamforge-*",
@@ -367,6 +379,8 @@ data "aws_iam_policy_document" "analytics_and_dashboard" {
       "arn:${data.aws_partition.current.partition}:glue:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:table/streamforge_*/*",
       "arn:${data.aws_partition.current.partition}:glue:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:crawler/streamforge-*",
       "arn:${data.aws_partition.current.partition}:glue:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:job/streamforge-*",
+      "arn:${data.aws_partition.current.partition}:glue:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:trigger/streamforge-*",
+      "arn:${data.aws_partition.current.partition}:glue:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:workflow/streamforge-*",
       "arn:${data.aws_partition.current.partition}:glue:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:securityConfiguration/streamforge-*",
     ]
   }

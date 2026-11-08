@@ -1,131 +1,100 @@
-"""Database access for the Phase 5 loader.
-
-Encapsulates Secrets Manager credential retrieval, a reusable pg8000 connection,
-and the SQL that implements the staging -> validate -> merge -> audit workflow.
-
-pg8000 is a pure-Python PostgreSQL driver (no native build), which packages into
-a Lambda zip cleanly. It is imported lazily inside :func:`connect` so this module
-can be imported for unit testing (e.g. :func:`get_secret`) without the driver
-installed.
-"""
+"""Transactional staging, merge and audit SQL over the Aurora Data API."""
 
 from __future__ import annotations
 
 import contextlib
-import json
 import os
+import time
+from itertools import batched
 from typing import Any, Iterator, Mapping, Sequence
 
+from botocore.exceptions import ClientError
 
-# Reused across warm invocations to amortise connection setup.
-_CONNECTION: Any = None
-
-
-def get_secret(secret_name: str, client: Any) -> dict[str, Any]:
-    """Return the parsed JSON credentials stored in Secrets Manager.
-
-    Works with the RDS-managed master user secret shape
-    (``{"username": ..., "password": ...}``).
-    """
-    response = client.get_secret_value(SecretId=secret_name)
-    secret_string = response.get("SecretString")
-    if not secret_string:
-        raise ValueError(f"Secret {secret_name} has no SecretString")
-    return json.loads(secret_string)
+if __package__:
+    from scripts.bootstrap_schema import split_statements
+else:
+    from bootstrap_schema import split_statements
 
 
-def connect(
-    credentials: Mapping[str, Any],
-    *,
-    host: str,
-    database: str,
-    port: int = 5432,
-) -> Any:
-    """Open a new pg8000 connection using SSL (required by Aurora)."""
-    import pg8000.native  # local import: runtime-only dependency
-
-    return pg8000.native.Connection(
-        user=credentials["username"],
-        password=credentials["password"],
-        host=host,
-        port=port,
-        database=database,
-        ssl_context=True,
-    )
-
-
-def get_connection(secrets_client: Any) -> Any:
-    """Return a cached pg8000 connection, creating one on first use.
-
-    Configuration comes from the loader's environment variables. A dropped
-    connection is transparently replaced on the next call.
-    """
-    global _CONNECTION
-    if _CONNECTION is not None:
-        return _CONNECTION
-
-    secret_name = os.environ["DB_SECRET_NAME"]
-    host = os.environ["DB_HOST"]
-    database = os.environ.get("DB_NAME", "streamforge")
-    port = int(os.environ.get("DB_PORT", "5432"))
-
-    credentials = get_secret(secret_name, secrets_client)
-    _CONNECTION = connect(credentials, host=host, database=database, port=port)
-    return _CONNECTION
-
-
-def reset_connection() -> None:
-    """Drop the cached connection (call after a connection-level error)."""
-    global _CONNECTION
-    with contextlib.suppress(Exception):
-        if _CONNECTION is not None:
-            _CONNECTION.close()
-    _CONNECTION = None
+def _parameters(values: Mapping[str, Any]) -> list[dict[str, Any]]:
+    return [
+        {"name": name, "value": {"isNull": True} if value is None else
+         {"longValue": value} if isinstance(value, int) else {"stringValue": value}}
+        for name, value in values.items()
+    ]
 
 
 class Database:
-    """pg8000-backed implementation of the loader's data operations.
+    def __init__(self, client: Any) -> None:
+        self._client = client
+        self._target = {
+            "resourceArn": os.environ["DB_CLUSTER_ARN"],
+            "secretArn": os.environ["DB_SECRET_NAME"],
+        }
+        self._database = os.environ.get("DB_NAME", "streamforge")
+        self._transaction_id: str | None = None
 
-    Uses ``pg8000.native.Connection`` whose ``run`` executes a statement with
-    ``:name`` parameters and returns rows as lists.
-    """
+    @staticmethod
+    def _call(operation: Any, **kwargs: Any) -> dict[str, Any]:
+        # Aurora cancels the first request when it wakes from auto-pause.
+        deadline = time.monotonic() + 45
+        while True:
+            try:
+                return operation(**kwargs)
+            except ClientError as exc:
+                if exc.response["Error"]["Code"] != "DatabaseResumingException" or time.monotonic() >= deadline:
+                    raise
+                time.sleep(3)
 
-    def __init__(self, connection: Any) -> None:
-        self._conn = connection
+    def _run(self, sql: str, **values: Any) -> list[list[Any]]:
+        kwargs = {"transactionId": self._transaction_id} if self._transaction_id else {}
+        response = self._call(
+            self._client.execute_statement, **self._target, database=self._database,
+            sql=sql, parameters=_parameters(values), **kwargs,
+        )
+        return [
+            [None if field.get("isNull") else next(iter(field.values())) for field in row]
+            for row in response.get("records", [])
+        ]
 
     # -- transaction management ---------------------------------------------
     @contextlib.contextmanager
     def transaction(self) -> Iterator[None]:
         """Run a block inside one transaction; commit on success, else rollback."""
-        self._conn.run("BEGIN")
+        self._transaction_id = self._call(
+            self._client.begin_transaction, **self._target, database=self._database
+        )["transactionId"]
+        args = {**self._target, "transactionId": self._transaction_id}
         try:
             yield
+            self._client.commit_transaction(**args)
         except Exception:
             with contextlib.suppress(Exception):
-                self._conn.run("ROLLBACK")
+                self._client.rollback_transaction(**args)
             raise
-        else:
-            self._conn.run("COMMIT")
+        finally:
+            self._transaction_id = None
 
     def apply_schema(self, scripts: Sequence[str]) -> None:
         """Apply the packaged idempotent schema scripts atomically."""
         with self.transaction():
             for script in scripts:
-                self._conn.run(script)
+                for statement in split_statements(script):
+                    self._run(statement)
 
     # -- idempotency --------------------------------------------------------
     def get_batch_status(self, batch_id: str) -> str | None:
-        rows = self._conn.run(
+        rows = self._run(
             "SELECT status FROM audit.batch_metadata WHERE batch_id = :b",
             b=batch_id,
         )
         return rows[0][0] if rows else None
 
     def begin_batch(self, batch_id: str, *, source_file: str, start_time: str) -> None:
-        self._conn.run(
+        self._run(
             """
             INSERT INTO audit.batch_metadata (batch_id, source_file, start_time, status)
-            VALUES (:b, :f, :t::timestamptz, 'IN_PROGRESS')
+            VALUES (:b, :f, CAST(:t AS timestamptz), 'IN_PROGRESS')
             ON CONFLICT (batch_id) DO UPDATE
             SET source_file = EXCLUDED.source_file,
                 start_time  = EXCLUDED.start_time,
@@ -138,14 +107,16 @@ class Database:
 
     # -- staging ------------------------------------------------------------
     def reset_staging(self, batch_id: str) -> None:
-        self._conn.run(
+        self._run(
             "DELETE FROM staging.customers WHERE batch_id = :b", b=batch_id
         )
 
     def load_staging(self, rows: Sequence[Mapping[str, Any]]) -> int:
-        for row in rows:
-            self._conn.run(
-                """
+        for chunk in batched(rows, 100):
+            self._client.batch_execute_statement(
+                **self._target, database=self._database, transactionId=self._transaction_id,
+                parameterSets=[_parameters({key: row.get(key) for key in _STAGING_KEYS}) for row in chunk],
+                sql="""
                 INSERT INTO staging.customers (
                     customer_id, name, email, sales, sales_category,
                     ingestion_timestamp, processed_timestamp, phase1_batch_id,
@@ -158,13 +129,12 @@ class Database:
                     :pipeline_version
                 )
                 """,
-                **{key: row.get(key) for key in _STAGING_KEYS},
             )
         return len(rows)
 
     # -- validation ---------------------------------------------------------
     def validate_pre_merge(self, batch_id: str, *, expected_rows: int) -> None:
-        staged = self._conn.run(
+        staged = self._run(
             "SELECT count(*) FROM staging.customers WHERE batch_id = :b", b=batch_id
         )[0][0]
         if staged != expected_rows:
@@ -172,7 +142,7 @@ class Database:
                 f"pre-merge staged rows {staged} != expected {expected_rows}"
             )
 
-        bad = self._conn.run(
+        bad = self._run(
             """
             SELECT
                 count(*) FILTER (WHERE customer_id IS NULL OR customer_id = ''),
@@ -186,7 +156,7 @@ class Database:
                 f"pre-merge validation failed: missing_key={bad[0]} bad_sales={bad[1]}"
             )
 
-        dupes = self._conn.run(
+        dupes = self._run(
             """
             SELECT count(*) FROM (
                 SELECT customer_id FROM staging.customers
@@ -199,11 +169,11 @@ class Database:
             raise ValueError(f"pre-merge validation failed: {dupes} duplicate keys")
 
     def validate_post_merge(self, batch_id: str, *, expected_rows: int) -> None:
-        staged_total = self._conn.run(
+        staged_total = self._run(
             "SELECT coalesce(sum(sales), 0) FROM staging.customers WHERE batch_id = :b",
             b=batch_id,
         )[0][0]
-        loaded = self._conn.run(
+        loaded = self._run(
             "SELECT count(*), coalesce(sum(sales_amount), 0) "
             "FROM analytics.sales WHERE batch_id = :b",
             b=batch_id,
@@ -220,7 +190,7 @@ class Database:
     # -- merge --------------------------------------------------------------
     def merge(self, batch_id: str) -> dict[str, int]:
         """Upsert staging into production; return inserted/updated counts."""
-        updated = self._conn.run(
+        updated = self._run(
             """
             SELECT count(*)
             FROM analytics.customers c
@@ -230,10 +200,10 @@ class Database:
             b=batch_id,
         )[0][0]
 
-        self._conn.run(_UPSERT_CUSTOMERS_SQL, b=batch_id)
-        self._conn.run(_UPSERT_SALES_SQL, b=batch_id)
+        self._run(_UPSERT_CUSTOMERS_SQL, b=batch_id)
+        self._run(_UPSERT_SALES_SQL, b=batch_id)
 
-        total = self._conn.run(
+        total = self._run(
             "SELECT count(DISTINCT customer_id) FROM staging.customers "
             "WHERE batch_id = :b",
             b=batch_id,
@@ -243,7 +213,7 @@ class Database:
     # -- audit --------------------------------------------------------------
     def record_errors(self, batch_id: str, errors: Sequence[Mapping[str, str]]) -> None:
         for error in errors:
-            self._conn.run(
+            self._run(
                 """
                 INSERT INTO audit.load_errors
                     (batch_id, customer_id, error_message, source_file)
@@ -266,7 +236,7 @@ class Database:
         checksum: str,
         end_time: str,
     ) -> None:
-        self._conn.run(
+        self._run(
             """
             UPDATE audit.batch_metadata
             SET status              = :status,
@@ -274,10 +244,10 @@ class Database:
                 records_updated     = :updated,
                 records_failed      = :failed,
                 checksum            = :checksum,
-                end_time            = :end::timestamptz,
-                processed_timestamp = :end::timestamptz,
+                end_time            = CAST(:end AS timestamptz),
+                processed_timestamp = CAST(:end AS timestamptz),
                 duration_ms         = round(
-                    extract(epoch FROM (:end::timestamptz - start_time)) * 1000
+                    extract(epoch FROM (CAST(:end AS timestamptz) - start_time)) * 1000
                 )
             WHERE batch_id = :b
             """,
@@ -293,7 +263,7 @@ class Database:
     def mark_failed(self, batch_id: str, *, source_file: str, error_message: str) -> None:
         """Record a batch failure in its own committed transaction."""
         with self.transaction():
-            self._conn.run(
+            self._run(
                 """
                 INSERT INTO audit.batch_metadata (batch_id, source_file, status, end_time)
                 VALUES (:b, :f, 'FAILED', now())
@@ -303,7 +273,7 @@ class Database:
                 b=batch_id,
                 f=source_file,
             )
-            self._conn.run(
+            self._run(
                 """
                 INSERT INTO audit.load_errors
                     (batch_id, customer_id, error_message, source_file)

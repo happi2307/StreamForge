@@ -1,5 +1,3 @@
-data "aws_caller_identity" "current" {}
-
 data "aws_region" "current" {}
 
 data "aws_availability_zones" "available" {
@@ -12,8 +10,7 @@ locals {
 }
 
 # ---------------------------------------------------------------------------
-# Networking — a private-only VPC for Aurora + the loader Lambda.
-# No internet gateway or NAT: the Lambda reaches AWS APIs through VPC endpoints.
+# Networking — Aurora stays private; the loader reaches it via the Data API.
 # ---------------------------------------------------------------------------
 resource "aws_vpc" "this" {
   cidr_block           = var.vpc_cidr
@@ -102,72 +99,11 @@ resource "aws_route_table_association" "private" {
 }
 
 # -- Security groups --------------------------------------------------------
-resource "aws_security_group" "lambda" {
-  name        = "${var.name_prefix}-phase5-loader"
-  description = "Phase 5 loader Lambda egress to Aurora and VPC endpoints."
-  vpc_id      = aws_vpc.this.id
-  tags        = merge(var.tags, { Name = "${var.name_prefix}-phase5-loader" })
-}
-
 resource "aws_security_group" "aurora" {
   name        = "${var.name_prefix}-phase5-aurora"
   description = "Aurora PostgreSQL cluster; accepts 5432 from the loader only."
   vpc_id      = aws_vpc.this.id
   tags        = merge(var.tags, { Name = "${var.name_prefix}-phase5-aurora" })
-}
-
-resource "aws_security_group" "endpoints" {
-  name        = "${var.name_prefix}-phase5-endpoints"
-  description = "Interface VPC endpoints; accept 443 from the loader."
-  vpc_id      = aws_vpc.this.id
-  tags        = merge(var.tags, { Name = "${var.name_prefix}-phase5-endpoints" })
-}
-
-resource "aws_vpc_security_group_ingress_rule" "aurora_from_lambda" {
-  security_group_id            = aws_security_group.aurora.id
-  description                  = "PostgreSQL from the loader Lambda."
-  from_port                    = 5432
-  to_port                      = 5432
-  ip_protocol                  = "tcp"
-  referenced_security_group_id = aws_security_group.lambda.id
-}
-
-resource "aws_vpc_security_group_ingress_rule" "endpoints_from_lambda" {
-  count = var.enable_vpc_endpoints ? 1 : 0
-
-  security_group_id            = aws_security_group.endpoints.id
-  description                  = "HTTPS from the loader Lambda to interface endpoints."
-  from_port                    = 443
-  to_port                      = 443
-  ip_protocol                  = "tcp"
-  referenced_security_group_id = aws_security_group.lambda.id
-}
-
-resource "aws_vpc_security_group_egress_rule" "lambda_to_aurora" {
-  security_group_id            = aws_security_group.lambda.id
-  description                  = "PostgreSQL to the Aurora cluster."
-  from_port                    = 5432
-  to_port                      = 5432
-  ip_protocol                  = "tcp"
-  referenced_security_group_id = aws_security_group.aurora.id
-}
-
-resource "aws_vpc_security_group_egress_rule" "lambda_to_endpoints" {
-  security_group_id            = aws_security_group.lambda.id
-  description                  = "HTTPS to interface VPC endpoints."
-  from_port                    = 443
-  to_port                      = 443
-  ip_protocol                  = "tcp"
-  referenced_security_group_id = aws_security_group.endpoints.id
-}
-
-resource "aws_vpc_security_group_egress_rule" "lambda_to_s3_prefix" {
-  security_group_id = aws_security_group.lambda.id
-  description       = "HTTPS to S3 via the gateway endpoint prefix list."
-  from_port         = 443
-  to_port           = 443
-  ip_protocol       = "tcp"
-  prefix_list_id    = aws_vpc_endpoint.s3.prefix_list_id
 }
 
 # -- VPC endpoints (avoid NAT/internet) -------------------------------------
@@ -177,22 +113,6 @@ resource "aws_vpc_endpoint" "s3" {
   vpc_endpoint_type = "Gateway"
   route_table_ids   = [aws_route_table.private.id]
   tags              = merge(var.tags, { Name = "${var.name_prefix}-phase5-s3" })
-}
-
-# Interface endpoints exist so the in-VPC loader Lambda can reach AWS APIs
-# without a NAT gateway. They bill ~$7.30/month each whether used or not, and
-# nothing else needs them: the portal reads Aurora through the RDS Data API from
-# outside the VPC. Disable them when the loader is not in use.
-resource "aws_vpc_endpoint" "interface" {
-  for_each = var.enable_vpc_endpoints ? toset(["secretsmanager", "kms", "logs", "sts", "monitoring"]) : toset([])
-
-  vpc_id              = aws_vpc.this.id
-  service_name        = "com.amazonaws.${data.aws_region.current.name}.${each.value}"
-  vpc_endpoint_type   = "Interface"
-  subnet_ids          = aws_subnet.private[*].id
-  security_group_ids  = [aws_security_group.endpoints.id]
-  private_dns_enabled = true
-  tags                = merge(var.tags, { Name = "${var.name_prefix}-phase5-${each.value}" })
 }
 
 # ---------------------------------------------------------------------------
@@ -226,10 +146,7 @@ resource "aws_rds_cluster" "this" {
   skip_final_snapshot                 = var.db_skip_final_snapshot
   final_snapshot_identifier           = var.db_skip_final_snapshot ? null : "${var.name_prefix}-phase5-final"
 
-  # The Data API lets callers (the portal, ad-hoc queries) reach Aurora over IAM
-  # without sitting inside the VPC, which avoids needing interface endpoints
-  # for a read-only path.
-  enable_http_endpoint = var.enable_data_api
+  enable_http_endpoint = true
 
   serverlessv2_scaling_configuration {
     min_capacity = var.serverless_min_acu
@@ -283,7 +200,7 @@ resource "aws_rds_cluster_instance" "this" {
 }
 
 # ---------------------------------------------------------------------------
-# Loader Lambda (in-VPC) + least-privilege IAM
+# Loader Lambda + scoped Data API access
 # ---------------------------------------------------------------------------
 data "aws_iam_policy_document" "lambda_assume_role" {
   statement {
@@ -301,7 +218,19 @@ data "aws_iam_policy_document" "lambda_data_plane" {
     sid       = "ReadCuratedAndMetadata"
     effect    = "Allow"
     actions   = ["s3:GetObject"]
-    resources = ["${var.curated_bucket_arn}/*", "${var.metadata_bucket_arn}/*"]
+    resources = ["${var.curated_bucket_arn}/*", "${var.metadata_bucket_arn}/serving/batches/*"]
+  }
+
+  statement {
+    sid = "LoadThroughDataApi"
+    actions = [
+      "rds-data:BeginTransaction",
+      "rds-data:BatchExecuteStatement",
+      "rds-data:ExecuteStatement",
+      "rds-data:CommitTransaction",
+      "rds-data:RollbackTransaction",
+    ]
+    resources = [aws_rds_cluster.this.arn]
   }
 
   statement {
@@ -339,9 +268,9 @@ resource "aws_iam_role" "lambda" {
   tags               = var.tags
 }
 
-resource "aws_iam_role_policy_attachment" "vpc_access" {
+resource "aws_iam_role_policy_attachment" "basic_execution" {
   role       = aws_iam_role.lambda.name
-  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
 }
 
 resource "aws_iam_role_policy_attachment" "xray_write" {
@@ -366,18 +295,18 @@ resource "aws_sqs_queue" "loader_dlq" {
 
 data "aws_iam_policy_document" "loader_dlq" {
   statement {
-    sid       = "AllowLambdaFailureDelivery"
+    sid       = "AllowEventBridgeFailureDelivery"
     effect    = "Allow"
     actions   = ["sqs:SendMessage"]
     resources = [aws_sqs_queue.loader_dlq.arn]
     principals {
       type        = "Service"
-      identifiers = ["lambda.amazonaws.com"]
+      identifiers = ["events.amazonaws.com"]
     }
     condition {
       test     = "ArnEquals"
       variable = "aws:SourceArn"
-      values   = ["arn:aws:lambda:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:function:${var.loader_function_name}"]
+      values   = [aws_cloudwatch_event_rule.curated_objects.arn]
     }
   }
 }
@@ -399,11 +328,11 @@ resource "aws_s3_object" "loader_package" {
   bucket = var.curated_bucket_name
   key    = "lambda-packages/database-loader-${filebase64sha256(var.loader_package_path)}.zip"
   source = var.loader_package_path
-  etag   = filemd5(var.loader_package_path)
   tags   = var.tags
 }
 
 resource "aws_lambda_function" "loader" {
+  #checkov:skip=CKV_AWS_117: The Data API and S3 provide IAM-authenticated access without placing the loader in the database VPC.
   #checkov:skip=CKV_AWS_272:Code signing is deferred until CI signs release artifacts; CI builds packages from tracked source and the deployment role is restricted.
   function_name                  = var.loader_function_name
   description                    = var.loader_description
@@ -419,11 +348,6 @@ resource "aws_lambda_function" "loader" {
   kms_key_arn                    = var.kms_key_arn
   reserved_concurrent_executions = var.loader_reserved_concurrency
 
-  vpc_config {
-    subnet_ids         = aws_subnet.private[*].id
-    security_group_ids = [aws_security_group.lambda.id]
-  }
-
   dead_letter_config {
     target_arn = aws_sqs_queue.loader_dlq.arn
   }
@@ -435,9 +359,8 @@ resource "aws_lambda_function" "loader" {
   environment {
     variables = {
       DB_SECRET_NAME   = aws_rds_cluster.this.master_user_secret[0].secret_arn
-      DB_HOST          = aws_rds_cluster.this.endpoint
+      DB_CLUSTER_ARN   = aws_rds_cluster.this.arn
       DB_NAME          = var.db_name
-      DB_SCHEMA        = var.db_schema
       SNS_TOPIC        = var.alert_topic_arn
       PIPELINE_VERSION = var.pipeline_version
       LOG_LEVEL        = var.log_level
@@ -447,7 +370,7 @@ resource "aws_lambda_function" "loader" {
   tags = var.tags
 
   depends_on = [
-    aws_iam_role_policy_attachment.vpc_access,
+    aws_iam_role_policy_attachment.basic_execution,
     aws_iam_role_policy_attachment.xray_write,
     aws_iam_role_policy.data_plane,
     aws_cloudwatch_log_group.lambda,
@@ -458,16 +381,8 @@ resource "aws_lambda_function" "loader" {
   }
 }
 
-# Terraform invokes the private loader only after Aurora is ready. The DDL is
-# idempotent, and the script hash re-invokes this initializer after any change.
-#
-# Only runs when the interface endpoints exist: the loader sits inside the VPC
-# and cannot reach Secrets Manager without them, so the invocation would simply
-# time out. With endpoints disabled, apply the DDL through the RDS Data API
-# instead -- see scripts/bootstrap_schema.py.
+# Apply idempotent DDL before enabling the load target.
 resource "aws_lambda_invocation" "schema_bootstrap" {
-  count = var.enable_vpc_endpoints ? 1 : 0
-
   function_name   = aws_lambda_function.loader.function_name
   lifecycle_scope = "CREATE_ONLY"
   input = jsonencode({
@@ -486,13 +401,13 @@ resource "aws_lambda_invocation" "schema_bootstrap" {
 # ---------------------------------------------------------------------------
 resource "aws_cloudwatch_event_rule" "curated_objects" {
   name        = var.event_rule_name
-  description = "Trigger the Phase 5 loader when a curated batch is ready."
+  description = "Trigger the Phase 5 loader when Glue commits a serving manifest."
   event_pattern = jsonencode({
-    source      = ["streamforge.phase3"]
-    detail-type = ["Curated Batch Ready"]
+    source        = ["aws.s3"]
+    "detail-type" = ["Object Created"]
     detail = {
-      bucket       = [var.metadata_bucket_name]
-      manifest_key = [{ prefix = "serving/batches/" }]
+      bucket = { name = [var.metadata_bucket_name] }
+      object = { key = [{ wildcard = "serving/batches/*.json" }] }
     }
   })
   tags = var.tags
@@ -511,6 +426,8 @@ resource "aws_cloudwatch_event_target" "loader" {
     maximum_event_age_in_seconds = var.eventbridge_maximum_event_age_in_seconds
     maximum_retry_attempts       = var.eventbridge_maximum_retry_attempts
   }
+
+  depends_on = [aws_lambda_invocation.schema_bootstrap, aws_lambda_permission.allow_eventbridge, aws_sqs_queue_policy.loader_dlq]
 }
 
 resource "aws_lambda_permission" "allow_eventbridge" {

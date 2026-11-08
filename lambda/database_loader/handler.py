@@ -4,9 +4,8 @@ Triggered by EventBridge when a curated batch is ready. Reads its Parquet
 objects, loads them into Aurora PostgreSQL through the staging -> validate ->
 merge -> audit workflow, and publishes an SNS alert if the batch fails.
 
-Runs inside the Phase 5 VPC with reserved concurrency (serialised) so the
-per-part-file events of a single batch do not race; batch-level idempotency
-skips any that arrive after the batch is already SUCCESS.
+The Aurora Data API keeps database access private without VPC endpoints.
+Reserved concurrency serialises deliveries; successful batches are skipped.
 """
 
 from __future__ import annotations
@@ -48,6 +47,14 @@ def _extract_batch_ready(event: dict[str, Any]) -> tuple[str, str, str]:
     detail = event.get("detail")
     if not isinstance(detail, dict):
         raise ValueError("Event is missing a detail object")
+    if event.get("source") == "aws.s3":
+        key = (detail.get("object") or {}).get("key", "")
+        bucket = (detail.get("bucket") or {}).get("name")
+        prefix = "serving/batches/"
+        if not bucket or not key.startswith(prefix) or not key.endswith(".json"):
+            raise ValueError("Event does not identify a serving manifest")
+        return bucket, key, key[len(prefix):-len(".json")]
+
     bucket = detail.get("bucket")
     manifest_key = detail.get("manifest_key")
     batch_id = detail.get("batch_id")
@@ -88,13 +95,12 @@ def _publish_failure(sns_client: Any, topic_arn: str, message: str) -> None:
 
 def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     """Load one completed Phase 3 curated batch into the serving database."""
-    secrets_client = boto3.client("secretsmanager")
     sns_client = boto3.client("sns")
     topic_arn = os.environ.get("SNS_TOPIC", "")
 
     if event.get("action") == "bootstrap":
         try:
-            database = db_module.Database(db_module.get_connection(secrets_client))
+            database = db_module.Database(boto3.client("rds-data"))
             database.apply_schema(_read_schema_scripts())
             structured_log(LOGGER, status="BOOTSTRAPPED", scripts=len(SCHEMA_FILES))
             return {"status": "BOOTSTRAPPED", "scripts_applied": len(SCHEMA_FILES)}
@@ -116,8 +122,12 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
 
         rows: list[dict[str, Any]] = []
         for key in manifest["curated_object_keys"]:
+            if not key.endswith(".parquet"):
+                raise ValueError("Serving manifest references a non-Parquet object")
             body = s3_client.get_object(Bucket=curated_bucket, Key=key)["Body"].read()
             rows.extend(read_parquet_rows(body))
+        if len(rows) != manifest.get("records_written"):
+            raise ValueError("Curated row count does not match the batch manifest")
         if not rows:
             structured_log(
                 LOGGER, source_file=source_file, status="EMPTY",
@@ -129,25 +139,10 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         if manifest.get("source_checksum") != compute_checksum(rows):
             raise ValueError("Curated batch checksum does not match the batch manifest")
 
-        connection = db_module.get_connection(secrets_client)
-        database = db_module.Database(connection)
+        database = db_module.Database(boto3.client("rds-data"))
+        return process_batch(database, rows, source_file=source_file, logger=LOGGER)
 
-        try:
-            return process_batch(database, rows, source_file=source_file, logger=LOGGER)
-        except Exception as exc:
-            _publish_failure(
-                sns_client,
-                topic_arn,
-                f"Batch load failed for {expected_batch_id}: {exc}",
-            )
-            # A connection-level failure invalidates the cached connection.
-            if isinstance(exc, (ClientError, BotoCoreError, OSError)):
-                db_module.reset_connection()
-            raise
-
-    except (ClientError, BotoCoreError):
-        LOGGER.exception("AWS SDK error while loading curated object")
-        raise
-    except Exception:
+    except Exception as exc:
+        _publish_failure(sns_client, topic_arn, f"Batch load failed: {exc}")
         LOGGER.exception("Failed to load curated object")
         raise

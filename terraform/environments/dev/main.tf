@@ -276,8 +276,6 @@ module "phase3_curated" {
   glue_job_inline_policy_name  = var.phase3_glue_job_inline_policy_name
   glue_job_name                = var.phase3_glue_job_name
   glue_job_description         = var.phase3_glue_job_description
-  glue_job_script_location     = replace(var.phase3_glue_job_script_location, "ACCOUNTID", data.aws_caller_identity.current.account_id)
-  glue_job_extra_py_files      = replace(var.phase3_glue_job_extra_py_files, "ACCOUNTID", data.aws_caller_identity.current.account_id)
   athena_workgroup_name        = var.phase3_athena_workgroup_name
   athena_workgroup_description = var.phase3_athena_workgroup_description
   athena_results_bucket_name   = module.buckets["athena_results"].bucket_name
@@ -333,13 +331,10 @@ module "phase5_serving" {
   vpc_cidr                  = var.phase5_vpc_cidr
   subnet_cidrs              = var.phase5_subnet_cidrs
   db_name                   = var.phase5_db_name
-  db_schema                 = var.phase5_db_schema
-  enable_vpc_endpoints      = var.phase5_enable_vpc_endpoints
   serverless_min_acu        = var.phase5_serverless_min_acu
   serverless_max_acu        = var.phase5_serverless_max_acu
   curated_bucket_name       = module.buckets["curated"].bucket_name
   curated_bucket_arn        = module.buckets["curated"].bucket_arn
-  curated_bucket_id         = module.buckets["curated"].bucket_id
   metadata_bucket_name      = module.buckets["metadata"].bucket_name
   metadata_bucket_arn       = module.buckets["metadata"].bucket_arn
   alert_topic_arn           = module.phase4_operations.alert_topic_arn
@@ -395,15 +390,16 @@ module "web_console" {
 module "github_actions_oidc" {
   source = "../../modules/github_actions_oidc"
 
-  project_name        = var.project_name
-  environment         = var.environment
-  github_repository   = var.github_repository
-  github_environment  = var.github_environment
-  role_name           = var.github_actions_role_name
-  state_bucket_name   = local.terraform_state_bucket_name
-  state_kms_key_arn   = data.aws_kms_alias.terraform_state.target_key_arn
-  lock_table_arn      = "arn:aws:dynamodb:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:table/${local.terraform_lock_table_name}"
-  project_kms_key_arn = module.kms.key_arn
+  schema_loader_function_name = var.phase5_loader_function_name
+  project_name                = var.project_name
+  environment                 = var.environment
+  github_repository           = var.github_repository
+  github_environment          = var.github_environment
+  role_name                   = var.github_actions_role_name
+  state_bucket_name           = local.terraform_state_bucket_name
+  state_kms_key_arn           = data.aws_kms_alias.terraform_state.target_key_arn
+  lock_table_arn              = "arn:aws:dynamodb:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:table/${local.terraform_lock_table_name}"
+  project_kms_key_arn         = module.kms.key_arn
   project_bucket_arns = concat(
     [for bucket in module.buckets : bucket.bucket_arn],
     [

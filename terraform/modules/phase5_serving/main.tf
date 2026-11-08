@@ -1,11 +1,6 @@
 data "aws_region" "current" {}
 
-data "aws_availability_zones" "available" {
-  state = "available"
-}
-
 locals {
-  azs         = slice(data.aws_availability_zones.available.names, 0, length(var.subnet_cidrs))
   schema_hash = sha256(join("", [for file in ["schema.sql", "indexes.sql", "constraints.sql"] : filesha256("${path.module}/../../../database/${file}")]))
 }
 
@@ -78,10 +73,18 @@ resource "aws_flow_log" "this" {
 }
 
 resource "aws_subnet" "private" {
-  count             = length(var.subnet_cidrs)
-  vpc_id            = aws_vpc.this.id
-  cidr_block        = var.subnet_cidrs[count.index]
-  availability_zone = local.azs[count.index]
+  count                = length(var.subnet_cidrs)
+  vpc_id               = aws_vpc.this.id
+  cidr_block           = var.subnet_cidrs[count.index]
+  availability_zone_id = var.subnet_zone_ids[count.index]
+
+  lifecycle {
+    precondition {
+      condition     = length(var.subnet_zone_ids) == length(var.subnet_cidrs) && length(distinct(var.subnet_zone_ids)) == length(var.subnet_cidrs)
+      error_message = "Provide one distinct Availability Zone ID per private subnet CIDR, in the same order."
+    }
+  }
+
   tags = merge(var.tags, {
     Name = "${var.name_prefix}-phase5-private-${count.index + 1}"
   })

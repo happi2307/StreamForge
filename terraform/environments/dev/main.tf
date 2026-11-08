@@ -330,6 +330,7 @@ module "phase5_serving" {
   kms_key_arn               = module.kms.key_arn
   vpc_cidr                  = var.phase5_vpc_cidr
   subnet_cidrs              = var.phase5_subnet_cidrs
+  subnet_zone_ids           = var.phase5_subnet_zone_ids
   db_name                   = var.phase5_db_name
   serverless_min_acu        = var.phase5_serverless_min_acu
   serverless_max_acu        = var.phase5_serverless_max_acu

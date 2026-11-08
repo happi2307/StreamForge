@@ -387,6 +387,12 @@ variable "phase5_subnet_cidrs" {
   default     = ["10.20.1.0/24", "10.20.2.0/24"]
 }
 
+variable "phase5_subnet_zone_ids" {
+  description = "Pinned Availability Zone IDs in CIDR order. Keep existing subnet placement when overriding."
+  type        = list(string)
+  default     = ["use1-az1", "use1-az2"]
+}
+
 variable "phase5_serverless_min_acu" {
   description = "Minimum Aurora Serverless v2 capacity units. 0 lets an idle cluster pause, which is the difference between roughly $1 and $45 a month."
   type        = number

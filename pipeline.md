@@ -41,8 +41,6 @@ Do NOT implement:
 * AWS Glue
 * Athena
 * Aurora PostgreSQL
-* AWS DMS
-* AWS SCT
 * Terraform
 * SNS
 * CloudWatch dashboards
@@ -350,8 +348,6 @@ Do NOT implement in Phase 2:
 * Partitioned output
 * Terraform
 * Aurora PostgreSQL
-* AWS DMS
-* AWS SCT
 * BI dashboards
 
 These belong to later phases.
@@ -511,8 +507,6 @@ Do NOT implement in Phase 3:
 
 * Terraform
 * Aurora PostgreSQL
-* AWS DMS
-* AWS SCT
 * Streaming ingestion
 * BI dashboards
 
@@ -663,7 +657,7 @@ Phase 3 is complete when:
 
 ---
 
-# Future Phases
+# Project Roadmap
 
 Phase 2:
 
@@ -679,14 +673,19 @@ Phase 3:
 
 Phase 4:
 
-* Terraform
+* Terraform-managed infrastructure, GitHub Actions with AWS OIDC, and operational monitoring
 
 Phase 5:
 
-* Aurora PostgreSQL
+* Aurora PostgreSQL Serverless v2 serving layer
+* Incremental batch loads with audit records and replay protection
 
-Phase 6:
+Phase 6 — Operations portal:
 
-* AWS SCT + AWS DMS
+* Authenticated CSV upload, batch status, and clean and rejected output downloads
+* Automatic Glue curation after validation
+* Analytics, warehouse, lineage, and operational views
 
-Do not implement future phases yet.
+See the [README phase summary](README.md#phases) for the current project scope.
+The original Oracle migration using AWS SCT and DMS was decommissioned and is
+not part of the roadmap. Production deployment remains out of scope.

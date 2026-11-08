@@ -51,6 +51,8 @@ operations_alert_email = "you@example.com"
 # bounds to control Aurora Serverless v2 cost. The loader package is built by
 # scripts/package_lambdas.py --include-loader.
 phase5_db_name             = "streamforge"
+# Keep these in the same order as phase5_subnet_cidrs; do not move existing subnets.
+phase5_subnet_zone_ids     = ["use1-az1", "use1-az2"]
 phase5_serverless_min_acu  = 0.5
 phase5_serverless_max_acu  = 4
 phase5_loader_function_name = "streamforge-database-loader"

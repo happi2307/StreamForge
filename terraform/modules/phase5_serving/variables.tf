@@ -37,6 +37,11 @@ variable "subnet_cidrs" {
   }
 }
 
+variable "subnet_zone_ids" {
+  description = "Availability Zone IDs corresponding to subnet_cidrs in order."
+  type        = list(string)
+}
+
 # -- Aurora -----------------------------------------------------------------
 variable "db_name" {
   description = "Initial database name."

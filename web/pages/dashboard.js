@@ -8,7 +8,7 @@ export async function render(target) {
   const data = await cachedApi('/api/dashboard');
 
   target.append(el('div', { class: 'page-intro' }, [
-    pageHeader('Dashboard', 'Track ingestion volume, validation quality, and storage across the pipeline.'),
+    pageHeader('Dashboard', 'Track volume, validation quality and storage for the files you uploaded.'),
     el('a', { class: 'button button-primary', href: '#/upload', text: 'New upload →' }),
   ]));
 

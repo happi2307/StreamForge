@@ -159,11 +159,15 @@ resource "aws_glue_security_configuration" "this" {
 }
 
 resource "aws_s3_object" "glue_assets" {
-  for_each = toset(["transform_job.py", "transform_helpers.py"])
+  for_each = {
+    "transform_job.py"     = "${path.module}/../../../jobs/transform_job.py"
+    "transform_helpers.py" = "${path.module}/../../../jobs/transform_helpers.py"
+    "sales_rules.py"       = "${path.module}/../../../shared/sales_rules.py"
+  }
 
   bucket                 = var.metadata_bucket_name
-  key                    = "glue-assets/phase3/${filesha256("${path.module}/../../../jobs/${each.key}")}/${each.key}"
-  source                 = "${path.module}/../../../jobs/${each.key}"
+  key                    = "glue-assets/phase3/${filesha256(each.value)}/${each.key}"
+  source                 = each.value
   server_side_encryption = "aws:kms"
   kms_key_id             = var.kms_key_arn
   tags                   = var.tags
@@ -195,11 +199,14 @@ resource "aws_glue_job" "this" {
   }
 
   default_arguments = {
-    "--CURATED_TABLE"                    = var.curated_table_name
-    "--CURATED_BUCKET"                   = var.curated_bucket_name
-    "--PIPELINE_VERSION"                 = var.pipeline_version
-    "--enable-metrics"                   = "true"
-    "--extra-py-files"                   = "s3://${var.metadata_bucket_name}/${aws_s3_object.glue_assets["transform_helpers.py"].key}"
+    "--CURATED_TABLE"    = var.curated_table_name
+    "--CURATED_BUCKET"   = var.curated_bucket_name
+    "--PIPELINE_VERSION" = var.pipeline_version
+    "--enable-metrics"   = "true"
+    "--extra-py-files" = join(",", [
+      for name in ["transform_helpers.py", "sales_rules.py"] :
+      "s3://${var.metadata_bucket_name}/${aws_s3_object.glue_assets[name].key}"
+    ])
     "--MAX_INVALID_PERCENT"              = var.max_invalid_percent
     "--CURATED_PREFIX"                   = var.curated_prefix
     "--QUARANTINE_BUCKET"                = var.quarantine_bucket_name
@@ -295,7 +302,7 @@ resource "aws_glue_catalog_table" "curated" {
 
     columns {
       name = "sales"
-      type = "bigint"
+      type = "decimal(18,2)"
     }
 
     columns {

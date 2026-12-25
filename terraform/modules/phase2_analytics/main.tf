@@ -180,7 +180,7 @@ resource "aws_glue_catalog_table" "canonical_customers" {
 
     columns {
       name = "customer_id"
-      type = "bigint"
+      type = "string"
     }
 
     columns {
@@ -195,7 +195,7 @@ resource "aws_glue_catalog_table" "canonical_customers" {
 
     columns {
       name = "sales"
-      type = "bigint"
+      type = "decimal(18,2)"
     }
 
     skewed_info {

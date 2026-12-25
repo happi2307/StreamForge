@@ -7,27 +7,10 @@
 -- Guarded with DO blocks so re-running is a no-op (ADD CONSTRAINT is not
 -- idempotent on its own in PostgreSQL).
 
--- sales must be non-negative in the production customer table.
-DO $$
-BEGIN
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_constraint WHERE conname = 'customers_sales_nonnegative'
-    ) THEN
-        ALTER TABLE analytics.customers
-            ADD CONSTRAINT customers_sales_nonnegative CHECK (sales >= 0);
-    END IF;
-END $$;
-
--- sales_amount must be non-negative in the sales fact table.
-DO $$
-BEGIN
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_constraint WHERE conname = 'sales_amount_nonnegative'
-    ) THEN
-        ALTER TABLE analytics.sales
-            ADD CONSTRAINT sales_amount_nonnegative CHECK (sales_amount >= 0);
-    END IF;
-END $$;
+-- Negative amounts are refunds and are valid at every stage, so drop the checks
+-- that earlier versions of this file created.
+ALTER TABLE analytics.customers DROP CONSTRAINT IF EXISTS customers_sales_nonnegative;
+ALTER TABLE analytics.sales DROP CONSTRAINT IF EXISTS sales_amount_nonnegative;
 
 -- Referential integrity: every sale belongs to a known customer.
 DO $$

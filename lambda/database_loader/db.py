@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import os
 import time
+from decimal import Decimal
 from itertools import batched
 from typing import Any, Iterator, Mapping, Sequence
 
@@ -16,12 +17,19 @@ else:
     from bootstrap_schema import split_statements
 
 
+def _parameter(name: str, value: Any) -> dict[str, Any]:
+    if value is None:
+        return {"name": name, "value": {"isNull": True}}
+    if isinstance(value, Decimal):
+        # The Data API has no decimal field; a hinted string keeps it exact.
+        return {"name": name, "value": {"stringValue": str(value)}, "typeHint": "DECIMAL"}
+    if isinstance(value, int):
+        return {"name": name, "value": {"longValue": value}}
+    return {"name": name, "value": {"stringValue": value}}
+
+
 def _parameters(values: Mapping[str, Any]) -> list[dict[str, Any]]:
-    return [
-        {"name": name, "value": {"isNull": True} if value is None else
-         {"longValue": value} if isinstance(value, int) else {"stringValue": value}}
-        for name, value in values.items()
-    ]
+    return [_parameter(name, value) for name, value in values.items()]
 
 
 class Database:
@@ -146,7 +154,7 @@ class Database:
             """
             SELECT
                 count(*) FILTER (WHERE customer_id IS NULL OR customer_id = ''),
-                count(*) FILTER (WHERE sales IS NULL OR sales < 0)
+                count(*) FILTER (WHERE sales IS NULL)
             FROM staging.customers WHERE batch_id = :b
             """,
             b=batch_id,
@@ -182,7 +190,8 @@ class Database:
             raise ValueError(
                 f"post-merge loaded rows {loaded[0]} != expected {expected_rows}"
             )
-        if loaded[1] != staged_total:
+        # The Data API returns NUMERIC as text, so compare the amounts themselves.
+        if Decimal(loaded[1]) != Decimal(staged_total):
             raise ValueError(
                 f"post-merge total sales {loaded[1]} != staged {staged_total}"
             )

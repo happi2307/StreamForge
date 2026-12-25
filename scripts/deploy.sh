@@ -42,7 +42,7 @@ aws s3api put-bucket-notification-configuration --bucket "$RAW" \
 # --- 2. Package -------------------------------------------------------------
 rm -rf build function.zip
 pip install -r lambda/requirements.txt -t build/ >/dev/null
-cp lambda/handler.py lambda/validator.py lambda/metadata.py build/
+cp lambda/handler.py lambda/validator.py lambda/metadata.py shared/sales_rules.py build/
 ( cd build && zip -qr ../function.zip . )
 echo ">> Built function.zip"
 

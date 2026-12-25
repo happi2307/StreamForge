@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import importlib
 import json
+from decimal import Decimal
 
 import pytest
 
@@ -235,6 +236,12 @@ def test_data_api_schema_and_batch_share_transaction(monkeypatch):
     assert {"name": "sales", "value": {"longValue": 500}} in chunks[0]["parameterSets"][0]
     client.rollback_transaction.assert_called_once_with(resourceArn="cluster", secretArn="secret", transactionId="tx")
     assert client.commit_transaction.call_count == 1
+
+
+def test_data_api_sends_decimals_exactly():
+    assert db._parameters({"sales": Decimal("19.99")}) == [
+        {"name": "sales", "value": {"stringValue": "19.99"}, "typeHint": "DECIMAL"}
+    ]
 
 
 def test_data_api_retries_auto_resume(monkeypatch):

@@ -1,6 +1,7 @@
 """Unit tests for customer validation and cleaning."""
 
 import importlib
+import io
 
 import pandas as pd
 import pytest
@@ -83,3 +84,53 @@ def test_end_to_end_split_matches_spec() -> None:
     clean, rejected = validator.validate_and_split(data)
     assert clean["customer_id"].tolist() == [101, 104]
     assert rejected["customer_id"].tolist() == [102, 103]
+
+
+def test_rejected_rows_list_every_reason() -> None:
+    clean, rejected = validator.validate_and_split(
+        _frame(
+            [
+                {"customer_id": "", "name": " ", "email": "", "sales": ""},
+                {"customer_id": "1", "name": "Sam", "email": "sam", "sales": "$5"},
+            ]
+        )
+    )
+    assert "rejection_reason" not in clean.columns
+    assert rejected["rejection_reason"].tolist() == [
+        "customer_id is missing; name is missing; email is missing; sales is missing",
+        "email is not valid; sales is not a plain number",
+    ]
+
+
+def test_invalid_row_does_not_reserve_its_customer_id() -> None:
+    clean, rejected = validator.validate_and_split(
+        _frame(
+            [
+                {"customer_id": "1", "name": "Typo", "email": "bad", "sales": "5"},
+                {"customer_id": "1", "name": "Fixed", "email": "a@b.com", "sales": "5"},
+            ]
+        )
+    )
+    assert clean["name"].tolist() == ["Fixed"]
+    assert rejected["rejection_reason"].tolist() == ["email is not valid"]
+
+
+def test_blank_id_does_not_change_other_ids() -> None:
+    data = validator.read_customer_csv(
+        io.StringIO("customer_id,name,email,sales\n101,A,a@b.com,10\n,B,b@b.com,20\n")
+    )
+    clean, _ = validator.validate_and_split(data)
+    assert clean["customer_id"].tolist() == ["101"]
+
+
+def test_count_rejection_reasons_counts_each_reason() -> None:
+    _, rejected = validator.validate_and_split(
+        _frame(
+            [
+                {"customer_id": "1", "name": "", "email": "bad", "sales": "5"},
+                {"customer_id": "2", "name": "Sam", "email": "bad", "sales": "5"},
+            ]
+        )
+    )
+    assert validator.count_rejection_reasons(rejected) == {"email is not valid": 2, "name is missing": 1}
+    assert validator.count_rejection_reasons(rejected.iloc[0:0]) == {}

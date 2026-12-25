@@ -14,7 +14,7 @@ Gross usage was **$11.74**. Credits covered all of it, so the net payable was
 | AWS WAF | $7.00 | 60% | Web ACL on CloudFront, plus per-rule charges |
 | EC2 — Other | $2.74 | 23% | **Not StreamForge** — an unrelated 30 GB gp3 volume in `ap-south-1` |
 | KMS | $2.00 | 17% | Two customer-managed keys at $1 each |
-| RDS | <$0.01 | — | Aurora storage only; no cluster runs for StreamForge |
+| RDS | <$0.01 | — | Historical RDS usage, not current warehouse spend |
 | S3 | <$0.01 | — | ~56 KB across seven buckets |
 | DynamoDB, API Gateway, Lambda, Glue, Athena, CloudFront, Cognito, SNS, SQS | $0.00 | — | Inside the free tier at this volume |
 
@@ -46,20 +46,10 @@ aws ce get-cost-and-usage \
 Filtering on `RECORD_TYPE=Usage` matters: without it, credits net the total to
 approximately zero and the report looks free.
 
-## Forward-looking
+## Deployed dev warehouse
 
-| Item | Estimate | Basis |
-| --- | ---: | --- |
-| Phase 6 portal | $0–2/month | Frontend plus read-only API calls against infrastructure that already exists |
-| Aurora Serverless v2 | $2–4/month | Only when the Warehouse page is wired to a live database |
-| Aurora, as originally configured | $81/month | What `min_capacity = 0.5` plus five VPC interface endpoints would have cost |
-
-### Why Aurora is cheap now
-
-The Phase 5 module previously set `serverless_min_acu = 0.5`, a floor that bills
-continuously — roughly $45/month for a cluster doing nothing. It now defaults to
-`0` with `seconds_until_auto_pause`, so an idle cluster pauses. Measured on this
-account, a scale-to-zero Aurora cluster cost **$0.51 over 11 days**.
+The dev cluster uses `serverless_min_acu = 0` with `seconds_until_auto_pause`,
+so it can pause when idle. The August snapshot is not a forecast of its cost.
 
 The loader and portal use the **RDS Data API** to reach private Aurora over
 IAM. Neither needs paid interface endpoints or a NAT gateway.

@@ -7,6 +7,7 @@
  */
 
 const config = window.STREAMFORGE_CONFIG;
+export const warehouseEnabled = config?.warehouseEnabled === true;
 
 /** Thrown when the viewer is not signed in, so pages can render a prompt. */
 export class SessionError extends Error {}

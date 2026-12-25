@@ -18,7 +18,7 @@ const SERVICES = [
   { service: 'AWS WAF', cost: 7.0000, note: 'Web ACL on CloudFront, plus per-rule charges', share: 60 },
   { service: 'EC2 — Other', cost: 2.7360, note: 'Unrelated 30 GB gp3 volume in ap-south-1, not StreamForge', share: 23 },
   { service: 'KMS', cost: 2.0000, note: 'Two customer-managed keys at $1 each', share: 17 },
-  { service: 'RDS', cost: 0.0041, note: 'Aurora storage only; no cluster running for StreamForge', share: 0 },
+  { service: 'RDS', cost: 0.0041, note: 'Historical RDS usage for this billing period', share: 0 },
   { service: 'S3', cost: 0.0024, note: '~56 KB across seven buckets', share: 0 },
   { service: 'DynamoDB', cost: 0.0000, note: 'Terraform state lock table', share: 0 },
   { service: 'API Gateway', cost: 0.0000, note: 'HTTP API, well inside free tier', share: 0 },
@@ -33,34 +33,16 @@ const GROSS = SERVICES.reduce((sum, row) => sum + row.cost, 0);
 const CREDITS = 11.7426;
 const UNRELATED = 2.7360;
 
-const FORWARD = [
-  {
-    item: 'Portal (this phase)',
-    estimate: '$0 – 2 / month',
-    reason: 'Frontend plus read-only API calls against infrastructure that already exists. Lambda, API Gateway and CloudFront stay inside the free tier at portfolio traffic.',
-  },
-  {
-    item: 'Aurora Serverless v2',
-    estimate: '$2 – 4 / month',
-    reason: 'Only if the Warehouse page is wired to a live database. With min_capacity 0 and auto-pause the cluster idles to zero; measured at $0.51 over 11 days on this account.',
-  },
-  {
-    item: 'Aurora as originally specced',
-    estimate: '$81 / month',
-    reason: 'What min_capacity 0.5 plus five VPC interface endpoints would have cost. Avoided by scaling to zero and using the RDS Data API instead of in-VPC access.',
-  },
-];
-
 export function render(target) {
   target.append(pageHeader(
     'Cost',
-    `Measured spend for ${PERIOD}, taken from Cost Explorer rather than estimated. Credits currently absorb the whole bill, so the net figure is zero — the gross figure is the one that matters.`,
+    `Historical Cost Explorer snapshot for ${PERIOD}, not a live bill. Credits covered usage for that period.`,
   ));
 
   target.append(cardGrid([
     statCard('Gross usage', formatMoney(GROSS), PERIOD),
     statCard('Credits applied', `−${formatMoney(CREDITS)}`, 'Covers the full amount'),
-    statCard('Net payable', '$0.00', 'While credits last'),
+    statCard('Net payable', '$0.00', PERIOD),
     statCard('Attributable to StreamForge', formatMoney(GROSS - UNRELATED), 'Excludes the Mumbai volume'),
   ]));
 
@@ -88,17 +70,6 @@ export function render(target) {
       ]),
     ]),
   ]));
-
-  target.append(panel('Forward-looking estimates', [
-    table(
-      [
-        { key: 'item', label: 'Item' },
-        { key: 'estimate', label: 'Estimate', align: 'right' },
-        { key: 'reason', label: 'Basis', wrap: true },
-      ],
-      FORWARD,
-    ),
-  ], badge('estimated', 'warn')));
 
   target.append(panel('Refreshing these numbers', [
     el('p', { class: 'panel-blurb', text: 'The Cost Explorer API charges $0.01 per request, so this page does not call it. Re-run this to update the table above:' }),

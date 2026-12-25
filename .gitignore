@@ -26,3 +26,6 @@ terraform.tfvars
 # Terraform plan artifacts. *.tfplan missed the bare "tfplan" name.
 tfplan
 *.tfplan.*
+
+# Local credentials; never commit.
+secrets/

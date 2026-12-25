@@ -28,7 +28,7 @@ try:  # Support both Lambda (flat) and local package imports.
         serialize_manifest,
         utc_now_iso,
     )
-    from validator import validate_and_split
+    from validator import count_rejection_reasons, read_customer_csv, validate_and_split
 except ImportError:  # pragma: no cover - exercised only outside the package
     # "lambda" is a reserved keyword, so import the module dynamically.
     import importlib
@@ -42,7 +42,10 @@ except ImportError:  # pragma: no cover - exercised only outside the package
     new_phase1_batch_id = metadata.new_phase1_batch_id
     serialize_manifest = metadata.serialize_manifest
     utc_now_iso = metadata.utc_now_iso
-    validate_and_split = importlib.import_module("lambda.validator").validate_and_split
+    validator = importlib.import_module("lambda.validator")
+    count_rejection_reasons = validator.count_rejection_reasons
+    read_customer_csv = validator.read_customer_csv
+    validate_and_split = validator.validate_and_split
 
 
 LOGGER = logging.getLogger(__name__)
@@ -134,7 +137,7 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, int]:
             raise ValueError(f"Object {key} is empty")
 
         try:
-            data = pd.read_csv(io.BytesIO(body))
+            data = read_customer_csv(io.BytesIO(body))
         except pd.errors.EmptyDataError as exc:
             raise ValueError(f"Object {key} contains no parseable CSV data") from exc
         except pd.errors.ParserError as exc:
@@ -167,6 +170,7 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, int]:
             total_records=stats["total_records"],
             valid_records=stats["valid_records"],
             invalid_records=stats["invalid_records"],
+            rejection_reasons=count_rejection_reasons(rejected),
             execution_duration_ms=duration_ms,
             lambda_request_id=getattr(context, "aws_request_id", None),
         )

@@ -328,9 +328,10 @@ Invoke-Aws iam put-role-policy `
 $assetRoot = Join-Path $env:TEMP ("streamforge-phase3-assets-" + [guid]::NewGuid().ToString())
 New-Item -ItemType Directory -Path $assetRoot -Force | Out-Null
 Copy-Item jobs\transform_helpers.py -Destination $assetRoot
+Copy-Item shared\sales_rules.py -Destination $assetRoot
 Copy-Item jobs\transform_job.py -Destination $assetRoot
 $packageZip = Join-Path $env:TEMP ("streamforge-phase3-jobs-" + [guid]::NewGuid().ToString() + ".zip")
-Compress-Archive -Path (Join-Path $assetRoot "transform_helpers.py") -DestinationPath $packageZip
+Compress-Archive -Path (Join-Path $assetRoot "transform_helpers.py"), (Join-Path $assetRoot "sales_rules.py") -DestinationPath $packageZip
 
 $scriptKey = ($AssetPrefix.Trim("/") + "/transform_job.py").TrimStart("/")
 $packageKey = ($AssetPrefix.Trim("/") + "/jobs_package.zip").TrimStart("/")
@@ -444,7 +445,7 @@ CREATE EXTERNAL TABLE IF NOT EXISTS $GlueDatabase.$CuratedTable (
   customer_id STRING,
   name STRING,
   email STRING,
-  sales BIGINT,
+  sales DECIMAL(18,2),
   sales_category STRING,
   ingestion_timestamp STRING,
   processed_timestamp STRING,

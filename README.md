@@ -61,8 +61,14 @@ A row reaches the clean zone only if all five hold:
 | `customer_id` present | blank or whitespace only |
 | `name` present | blank or whitespace only |
 | `email` well formed | fails `^[^@\s]+@[^@\s]+\.[^@\s]+$` |
-| `sales` numeric | not parseable as a number |
-| `customer_id` unique | a later duplicate; the first occurrence is kept |
+| `sales` is an amount | not a plain number, more than two decimal places, or 10^16 or more; negative amounts are refunds and pass |
+| `customer_id` unique | a later duplicate of a valid row; the first valid occurrence is kept |
+
+Values are read as text, so an ID such as `00123` keeps its zeros. Every row in
+the rejected CSV has a `rejection_reason` listing everything wrong with it, and
+the batch manifest counts rows per reason. The validator, Glue and the Aurora
+loader import the same rules from `shared/sales_rules.py`
+([ADR 006](docs/adr/006-one-sales-contract.md)).
 
 Extra columns are dropped: only `customer_id`, `name`, `email` and `sales`
 survive into the clean output.
@@ -153,6 +159,7 @@ portal_api.py           Read-only GET /api/* handlers
 
 lambda/                 Phase 1 validator and the Phase 5 database loader
 jobs/                   Phase 3 Glue transform and its helpers
+shared/                 Validation rules used by every stage
 database/               Aurora DDL: schema, indexes, constraints
 migration/              Aurora data-integrity validation suite
 
@@ -283,8 +290,8 @@ python scripts/bootstrap_schema.py
 
 Idempotent; "already exists" is treated as success.
 
-For an existing dev deployment, keep `phase3_curated_prefix = "customers-v2"`
-and `phase3_curated_table_name = "customers_curated_v2"`. The new prefix keeps the
+For an existing dev deployment, keep `phase3_curated_prefix = "customers-v3"`
+and `phase3_curated_table_name = "customers_curated_v3"`. The new prefix keeps the
 backfill separate from legacy Parquet. Review the catalog table replacement in
 the plan; existing S3 files stay in place. See the [loader runbook](docs/runbooks/phase5-database-loader.md) for the smoke test.
 
@@ -330,9 +337,9 @@ for the same reason.
 | File | Rows | Phase 1 | Phase 3 |
 |---|---:|---|---|
 | `customers.csv` | 4 | 2 valid / 2 rejected | — |
-| `customers_sim.csv` | 22 | 8 valid / 14 rejected | — |
-| `customers_large.csv` | 169 | 146 valid / 23 rejected | 141 curated / 5 quarantined |
-| `subscribers.csv` | 209 | 184 valid / 25 rejected | 177 curated / 7 quarantined |
+| `customers_sim.csv` | 22 | 9 valid / 13 rejected | — |
+| `customers_large.csv` | 169 | 147 valid / 22 rejected | 147 curated / 0 quarantined |
+| `subscribers.csv` | 209 | 185 valid / 24 rejected | 185 curated / 0 quarantined |
 
 The two larger fixtures are deliberately unalike — different identifier schemes,
 name pools, domains and extra columns — so batches are easy to tell apart in the
@@ -341,8 +348,10 @@ include rows that look invalid but must pass: zero and negative amounts,
 plus-addressed and subdomained emails, whitespace-padded values, non-numeric
 identifiers, and accented or apostrophed names.
 
-Each also includes a small number of rows that the curated transform routes to
-the quarantine zone, so that path is exercised on every run.
+Decimal amounts in these files used to be quarantined by the curated transform.
+All stages now share one rule, so every row that passes Phase 1 is curated, and
+the quarantine zone only catches data that reached Glue some other way.
+
 
 ---
 

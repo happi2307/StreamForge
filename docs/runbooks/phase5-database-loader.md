@@ -41,8 +41,8 @@ If the loader is still attached to the old VPC, apply a reviewed loader-only
 plan first. Keep its VPC policy and security group until Lambda has released
 the old network interfaces, then refresh and apply the remaining plan.
 
-1. Review the dev Terraform plan. Keep the new `customers-v2` S3 prefix and
-   `customers_curated_v2` table separate from the old append-only data. The old
+1. Review the dev Terraform plan. Keep the new `customers-v3` S3 prefix and
+   `customers_curated_v3` table separate from the old append-only data. The old
    catalog entry is replaced; its S3 objects are retained. Check that Aurora
    and the data buckets are not replaced.
 2. After apply, upload a small CSV with a unique name. Wait for the Glue run and
@@ -51,6 +51,28 @@ the old network interfaces, then refresh and apply the remaining plan.
    with `analytics.sales` and verify one `SUCCESS` in `audit.batch_metadata`.
 4. Re-run Glue and replay the same loader event. The batch must keep the same
    Parquet object count and Aurora sales row count; the loader logs `SKIPPED`.
+
+## Moving to decimal sales
+
+`customers_curated_v3` starts empty. Completed batches keep their markers, so
+Glue will not rewrite them unless told to.
+
+1. Deploy the validator, the Glue job and the loader together. Terraform applies
+   the Aurora column change through the loader's schema bootstrap. It does not
+   update the validator's code, so upload `function.zip` to that Lambda as well.
+2. Backfill Athena once:
+
+   ```bash
+   aws glue start-job-run --job-name streamforge-transform-customers \
+     --arguments '{"--REPROCESS_ALL":"true"}'
+   ```
+
+3. Batches that were quarantined in full now load into Aurora. Batches Aurora
+   already marked `SUCCESS` are skipped, so decimal rows missing from them stay
+   missing. Upload those source files again if Aurora needs the rows.
+
+The backfill reads the existing clean CSVs. IDs that lost leading zeros at
+validation are not repaired; upload the original file again for those.
 
 ## Escalate
 

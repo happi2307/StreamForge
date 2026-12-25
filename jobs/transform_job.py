@@ -15,7 +15,9 @@ from botocore.exceptions import ClientError
 
 try:
     from jobs.transform_helpers import derive_partition_parts, should_fail_invalid_threshold, transform_record
-except ImportError:  # pragma: no cover - used by Glue when helper module is flat
+    from shared.sales_rules import SALES_PRECISION, SALES_SCALE
+except ImportError:  # pragma: no cover - used by Glue when helper modules are flat
+    from sales_rules import SALES_PRECISION, SALES_SCALE
     from transform_helpers import derive_partition_parts, should_fail_invalid_threshold, transform_record
 
 
@@ -38,6 +40,7 @@ class JobConfig:
     date_column: str | None
     environment: str
     metrics_namespace: str
+    reprocess_all: bool = False
 
 
 def _parse_args(argv: list[str] | None = None) -> JobConfig:
@@ -59,6 +62,8 @@ def _parse_args(argv: list[str] | None = None) -> JobConfig:
     parser.add_argument("--DATE_COLUMN", default="")
     parser.add_argument("--ENVIRONMENT", default="dev")
     parser.add_argument("--METRICS_NAMESPACE", default="StreamForge/Pipeline")
+    # One-off backfill switch, for example after the curated table is versioned.
+    parser.add_argument("--REPROCESS_ALL", choices=("true", "false"), default="false")
     args, _unknown = parser.parse_known_args(argv)
     return JobConfig(
         job_name=args.JOB_NAME,
@@ -78,6 +83,7 @@ def _parse_args(argv: list[str] | None = None) -> JobConfig:
         date_column=args.DATE_COLUMN or None,
         environment=args.ENVIRONMENT,
         metrics_namespace=args.METRICS_NAMESPACE,
+        reprocess_all=args.REPROCESS_ALL == "true",
     )
 
 
@@ -114,6 +120,18 @@ def _read_csv_rows(s3_client: Any, bucket: str, key: str) -> list[dict[str, Any]
     return list(csv.DictReader(io.StringIO(text)))
 
 
+def _curated_schema(record: dict[str, Any]) -> str:
+    """Name each column's type instead of letting Spark infer it from the rows.
+
+    Inferred decimals become DECIMAL(38, 18), which Athena rejects against the
+    catalog's DECIMAL(18, 2).
+    """
+    sales_type = f"decimal({SALES_PRECISION},{SALES_SCALE})"
+    return ", ".join(
+        f"`{name}` {sales_type if name == 'sales' else 'string'}" for name in record
+    )
+
+
 def _write_dataset(
     spark_session: Any,
     records: list[dict[str, Any]],
@@ -123,7 +141,10 @@ def _write_dataset(
 ) -> None:
     if not records:
         return
-    frame = spark_session.createDataFrame(records)
+    if format_name == "parquet":
+        frame = spark_session.createDataFrame(records, schema=_curated_schema(records[0]))
+    else:
+        frame = spark_session.createDataFrame(records)
     writer = frame.write.mode("overwrite")
     if format_name == "parquet":
         writer = writer.option("compression", "snappy")
@@ -234,7 +255,7 @@ def run_job(config: JobConfig) -> dict[str, int]:
     spark = SparkSession.builder.appName("streamforge-phase3").getOrCreate()
     s3_client = boto3.client("s3")
     glue = boto3.client("glue")
-    completed = {
+    completed = set() if config.reprocess_all else {
         key for prefix in ("serving/batches", "serving/skipped")
         for key in _list_object_keys(s3_client, config.metadata_bucket, prefix)
     }

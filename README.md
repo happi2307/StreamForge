@@ -85,7 +85,7 @@ Twelve pages, built as plain ES modules with no build step and no
 | **Dashboard** | Platform totals and daily processing, from the lineage manifests |
 | **Pipeline** | Component health and the most recent batches |
 | **Upload** | CSV intake, validation results, output downloads, and batch curation status |
-| **Data Lake** | All seven S3 zones, browsable to the object, with partitions |
+| **Data Lake** | Your objects in the six data zones, with partitions |
 | **Warehouse** | Aurora schemas, tables and columns via the RDS Data API |
 | **Analytics** | Revenue, categories and top customers, via Athena over curated Parquet |
 | **Lineage** | Interactive graph; selecting a stage shows its inputs, outputs and rules |
@@ -102,11 +102,13 @@ are different milestones. Warehouse retries briefly when Aurora resumes from idl
 ### API
 
 The portal shell is publicly reachable. Data routes require a Cognito JWT, and
-upload status and download links are scoped to the signed-in user's upload.
+only an administrator can create accounts. Each user sees the batches, objects
+and customer figures from their own uploads. Component health, Glue runs, alarms
+and the warehouse schema describe the platform and are the same for everyone.
 
 | Route | Purpose |
 |---|---|
-| `POST /uploads` | Issue a presigned PUT for the raw bucket |
+| `POST /uploads` | Issue a presigned PUT, signed for the exact file size (10 MB at most) |
 | `GET /status` | Validation result, or curation status with `stage=curation` |
 | `GET /api/dashboard` | Aggregated manifest totals and daily series |
 | `GET /api/storage` | Per-zone totals, or a listing when `?zone=` is given |
@@ -189,11 +191,14 @@ Three modes, in order of how much AWS they need.
 
 https://d27fbjnqnw3vzk.cloudfront.net
 
-Sign in with a Cognito user. To set a password:
+Sign in with a Cognito user. There is no public sign-up. To create an account and
+set its password:
 
 ```bash
 POOL=$(aws cognito-idp list-user-pools --max-results 10 \
   --query "UserPools[?contains(Name,'streamforge')].Id" --output text)
+aws cognito-idp admin-create-user --user-pool-id "$POOL" \
+  --username <your-email> --message-action SUPPRESS
 aws cognito-idp admin-set-user-password --user-pool-id "$POOL" \
   --username <your-email> --password '<12+ chars, mixed case, digit, symbol>' --permanent
 ```

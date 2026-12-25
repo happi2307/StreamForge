@@ -20,7 +20,7 @@ const COLUMNS = [
 export async function render(target) {
   target.append(pageHeader(
     'Metadata',
-    'One manifest per processed batch, written by the validation Lambda. This is the audit trail the rest of the platform is reconciled against.',
+    'One manifest per batch you uploaded, written by the validation Lambda. This is the audit trail the rest of the platform is reconciled against.',
   ));
 
   const state = { search: '', status: '', offset: 0 };

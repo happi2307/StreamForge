@@ -11,7 +11,7 @@ export async function render(target) {
 
   target.append(pageHeader(
     'Data Lake',
-    'Seven S3 zones carry data from untrusted upload through to analytics-ready Parquet. Select a zone to browse its objects.',
+    'Six S3 zones carry data from untrusted upload through to analytics-ready Parquet. Select a zone to browse the objects from your uploads.',
   ));
 
   const zones = data.zones || [];

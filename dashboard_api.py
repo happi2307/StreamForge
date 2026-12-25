@@ -30,20 +30,6 @@ def _response(status_code: int, payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _claims(event: dict[str, Any]) -> dict[str, Any]:
-    try:
-        return event["requestContext"]["authorizer"]["jwt"]["claims"]
-    except KeyError as exc:
-        raise ValueError("Authenticated user claims are required") from exc
-
-
-def _user_prefix(event: dict[str, Any]) -> str:
-    subject = str(_claims(event).get("sub", "")).strip()
-    if not subject:
-        raise ValueError("Authenticated user subject is required")
-    return f"uploads/{subject}/"
-
-
 def _sanitize_filename(filename: Any) -> str:
     name = str(filename or "").strip()
     if not name.lower().endswith(".csv"):
@@ -76,10 +62,17 @@ def create_upload(event: dict[str, Any], s3_client: Any) -> dict[str, Any]:
         raise ValueError(f"Upload size must be between 1 and {MAX_UPLOAD_BYTES} bytes")
 
     raw_bucket = _env("RAW_BUCKET")
-    key = f"{_user_prefix(event)}{uuid.uuid4()}-{filename}"
+    key = f"{portal_api.user_prefix(event)}{uuid.uuid4()}-{filename}"
     upload_url = s3_client.generate_presigned_url(
         "put_object",
-        Params={"Bucket": raw_bucket, "Key": key, "ContentType": "text/csv"},
+        # Signing the length makes S3 refuse a body of any other size, so the
+        # limit above holds even for a client that ignores the web page.
+        Params={
+            "Bucket": raw_bucket,
+            "Key": key,
+            "ContentType": "text/csv",
+            "ContentLength": size,
+        },
         ExpiresIn=UPLOAD_EXPIRY_SECONDS,
         HttpMethod="PUT",
     )
@@ -115,7 +108,7 @@ def _curation_status(s3_client: Any, bucket: str, batch_id: str) -> str:
 def get_status(event: dict[str, Any], s3_client: Any) -> dict[str, Any]:
     params = event.get("queryStringParameters") or {}
     key = str(params.get("key", ""))
-    if not key.startswith(_user_prefix(event)):
+    if not key.startswith(portal_api.user_prefix(event)):
         return _response(403, {"message": "Upload is not owned by this user"})
 
     metadata_bucket = _env("METADATA_BUCKET")
@@ -141,7 +134,7 @@ def get_status(event: dict[str, Any], s3_client: Any) -> dict[str, Any]:
         ("rejected", "rejected_bucket", "rejected_key"),
     ):
         output_key = str(manifest.get(key_field, ""))
-        if output_key.startswith(_user_prefix(event)):
+        if output_key.startswith(portal_api.user_prefix(event)):
             links[name] = s3_client.generate_presigned_url(
                 "get_object",
                 Params={"Bucket": manifest[bucket_field], "Key": output_key},

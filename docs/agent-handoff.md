@@ -291,7 +291,7 @@ Architecture decisions are documented in `docs/adr/`:
 | Amazon CloudWatch | Logs, metrics, alarms, dashboards, and log retention. | Log groups are explicitly managed and KMS encrypted. |
 | AWS X-Ray | Tracing for the Phase 1 Lambda. | Helps diagnose latency and AWS downstream calls. |
 | Amazon SNS | Operational alert notifications. | Alert topic is encrypted. The confirmed dev email subscription and a manual delivery test are verified; CloudWatch alarm-action tests remain. |
-| Amazon Cognito | Dashboard user authentication. | User Pool/Hosted UI, strong password policy, Authorization Code + PKCE browser flow. |
+| Amazon Cognito | Dashboard user authentication. | User Pool/Hosted UI, administrator-created accounts only, strong password policy, Authorization Code + PKCE browser flow. |
 | Amazon API Gateway | Dashboard HTTP API. | HTTP API routes use a Cognito JWT authorizer; CORS is restricted to approved dashboard origins. |
 | Amazon CloudFront | HTTPS delivery of the dashboard. | Uses private S3 origin access control, HTTPS redirect, security headers, and access logging. |
 | AWS WAF | Dashboard edge protection. | CloudFront-associated Web ACL uses AWS managed Common Rule Set and Known Bad Inputs rules; WAF logs are sent to encrypted CloudWatch storage. |

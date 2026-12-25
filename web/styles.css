@@ -146,6 +146,12 @@ h2 { margin-bottom: 0; font-size: 1.16rem; letter-spacing: -.03em; }
 .metrics .metric-invalid { border-color: #ffadc242; background: #ef8da918; }
 .metric-valid strong { color: var(--ok); }
 .metric-invalid strong { color: var(--bad); }
+.rejection-reasons { margin-top: .85rem; }
+.rejection-reasons h3 { margin: 0 0 .45rem; font-size: .9rem; }
+.rejection-reasons ul { display: grid; gap: .3rem; margin: 0; padding: 0; list-style: none; }
+.rejection-reasons li { display: flex; justify-content: space-between; gap: 1rem; padding: .38rem .6rem; border: 1px solid var(--border); border-radius: .42rem; background: var(--surface-raised); font-size: .82rem; }
+.rejection-reasons li strong { color: var(--bad); font-variant-numeric: tabular-nums; }
+.rejection-reasons p { margin: .5rem 0 0; color: var(--text-muted); font-size: .76rem; line-height: 1.5; }
 .result-meta { display: flex; flex-wrap: wrap; gap: .35rem .85rem; margin: .85rem 0; overflow-wrap: anywhere; color: var(--text-muted); font-size: .76rem; }
 .downloads, .curation-panel { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .7rem; padding-top: .85rem; border-top: 1px solid var(--border); }
 .downloads h3, .curation-panel h3 { margin: 0 0 .24rem; font-size: .9rem; }

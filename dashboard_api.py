@@ -159,6 +159,8 @@ def get_status(event: dict[str, Any], s3_client: Any) -> dict[str, Any]:
             "total_records": manifest["total_records"],
             "valid_records": manifest["valid_records"],
             "invalid_records": manifest["invalid_records"],
+            # Absent from manifests written before reasons were recorded.
+            "rejection_reasons": manifest.get("rejection_reasons") or {},
             "downloads": links,
         },
     )

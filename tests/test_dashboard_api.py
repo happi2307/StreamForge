@@ -58,7 +58,8 @@ def test_status_returns_processing_when_manifest_is_not_written(monkeypatch) -> 
     assert json.loads(response["body"])["status"] == "PROCESSING"
 
 
-def test_status_returns_counts_and_presigned_downloads(monkeypatch) -> None:
+@pytest.mark.parametrize("reasons", [{"email is not valid": 1}, None])
+def test_status_returns_counts_and_presigned_downloads(monkeypatch, reasons) -> None:
     monkeypatch.setenv("METADATA_BUCKET", "metadata")
     monkeypatch.setenv("METADATA_PREFIX", "metadata")
     client = FakeS3(
@@ -69,6 +70,7 @@ def test_status_returns_counts_and_presigned_downloads(monkeypatch) -> None:
             "total_records": 3,
             "valid_records": 2,
             "invalid_records": 1,
+            **({"rejection_reasons": reasons} if reasons else {}),
             "clean_bucket": "clean",
             "clean_key": "uploads/user-123/input.csv",
             "rejected_bucket": "rejected",
@@ -83,6 +85,7 @@ def test_status_returns_counts_and_presigned_downloads(monkeypatch) -> None:
     payload = json.loads(response["body"])
     assert payload["status"] == "COMPLETE"
     assert payload["valid_records"] == 2
+    assert payload["rejection_reasons"] == (reasons or {})
     assert set(payload["downloads"]) == {"clean", "rejected"}
 
 

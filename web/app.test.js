@@ -14,6 +14,15 @@ const vm = require('node:vm');
 
 const SOURCE = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
 
+/** Only the element features app.js uses. */
+function stubElement() {
+  return {
+    hidden: false, textContent: '', className: '', href: '', files: [], children: [],
+    append(...nodes) { this.children.push(...nodes); },
+    replaceChildren(...nodes) { this.children = nodes; },
+  };
+}
+
 /** Loads app.js fresh and hands back its globals and stub elements. */
 function loadApp(storedToken) {
   const store = new Map();
@@ -24,7 +33,7 @@ function loadApp(storedToken) {
   const elements = new Map();
   const querySelector = (selector) => {
     if (!elements.has(selector)) {
-      elements.set(selector, { hidden: false, textContent: '', className: '', href: '', files: [] });
+      elements.set(selector, stubElement());
     }
     return elements.get(selector);
   };
@@ -33,7 +42,7 @@ function loadApp(storedToken) {
   const events = [];
 
   const context = {
-    document: { querySelector },
+    document: { querySelector, createElement: stubElement },
     window: {
       STREAMFORGE_CONFIG: { apiEndpoint: '', cognitoDomain: '', clientId: '', redirectUri: '' },
       dispatchEvent: (event) => events.push(event),
@@ -182,4 +191,20 @@ test('a status error can be retried without a second upload', async () => {
   assert.equal(elements.get('#retry-status').hidden, true);
   assert.equal(elements.get('#download-clean').hidden, false);
   assert.equal(events.find((event) => event.type === 'streamforge:result').detail.key, 'uploads/test/file.csv');
+});
+
+test('rejection reasons are listed most common first and cleared for the next batch', () => {
+  const { context, elements } = loadApp(jwt(3600));
+  const rows = () => elements.get('#reason-list').children.map((li) => li.children.map((c) => c.textContent));
+
+  context.renderResult({ rejection_reasons: { 'name is missing': 1, 'email is not valid': 5 } });
+  assert.equal(elements.get('#rejection-reasons').hidden, false);
+  assert.deepEqual(rows(), [['email is not valid', 5], ['name is missing', 1]]);
+
+  // Batches validated before reasons were recorded, and clean ones.
+  for (const reasons of [undefined, {}]) {
+    context.renderResult({ rejection_reasons: reasons });
+    assert.equal(elements.get('#rejection-reasons').hidden, true);
+    assert.deepEqual(rows(), []);
+  }
 });

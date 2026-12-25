@@ -146,6 +146,12 @@
                       <article class="metric-invalid"><span>Rejected rows</span><strong id="invalid-records">—</strong></article>
                     </div>
 
+                    <section id="rejection-reasons" class="rejection-reasons" aria-labelledby="reasons-title" hidden>
+                      <h3 id="reasons-title">Why rows were rejected</h3>
+                      <ul id="reason-list"></ul>
+                      <p>A row with several problems counts under each one. The rejected rows file lists the reasons for every row.</p>
+                    </section>
+
                     <div class="result-meta">
                       <span id="result-file"></span><span id="result-time"></span>
                     </div>
@@ -175,7 +181,7 @@
                   <li><code>customer_id</code><span>Unique ID</span></li>
                   <li><code>name</code><span>Required</span></li>
                   <li><code>email</code><span>Valid address</span></li>
-                  <li><code>sales</code><span>Number</span></li>
+                  <li><code>sales</code><span>Amount</span></li>
                 </ul>
                 <div class="guide-note"><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#branch"/></svg><p>Rejected rows go into a separate file. Valid rows continue through the pipeline.</p></div>
                 <button class="button button-ghost guide-trigger" type="button" popovertarget="csv-guide"><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#info"/></svg> Open CSV guide</button>
@@ -192,7 +198,7 @@
                     <li><strong>Customer ID:</strong> required and unique within the file.</li>
                     <li><strong>Name:</strong> must not be blank.</li>
                     <li><strong>Email:</strong> must be a valid address.</li>
-                    <li><strong>Sales:</strong> must be a number.</li>
+                    <li><strong>Sales:</strong> must be a plain number with up to two decimal places. Use a negative amount for a refund.</li>
                   </ul>
                   <a class="button button-secondary" href="sample-customers.csv" download><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#download"/></svg> Download sample CSV</a>
                 </aside>

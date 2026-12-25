@@ -169,6 +169,7 @@ module "web_static" {
   api_endpoint           = module.web_console.api_endpoint
   cognito_domain         = module.web_console.cognito_domain
   cognito_client_id      = module.web_console.user_pool_client_id
+  warehouse_enabled      = module.web_console.warehouse_enabled
   tags                   = merge(local.common_tags, { Service = "dashboard-static" })
 }
 

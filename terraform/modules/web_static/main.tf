@@ -424,9 +424,10 @@ resource "aws_s3_object" "runtime_config" {
   server_side_encryption = "aws:kms"
   kms_key_id             = var.kms_key_arn
   content = templatefile("${var.asset_source_directory}/config.template.js", {
-    api_endpoint   = trimsuffix(var.api_endpoint, "/")
-    cognito_domain = "https://${var.cognito_domain}.auth.${data.aws_region.current.name}.amazoncognito.com"
-    client_id      = var.cognito_client_id
-    redirect_uri   = "https://${aws_cloudfront_distribution.this.domain_name}"
+    api_endpoint      = trimsuffix(var.api_endpoint, "/")
+    cognito_domain    = "https://${var.cognito_domain}.auth.${data.aws_region.current.name}.amazoncognito.com"
+    client_id         = var.cognito_client_id
+    redirect_uri      = "https://${aws_cloudfront_distribution.this.domain_name}"
+    warehouse_enabled = var.warehouse_enabled
   })
 }

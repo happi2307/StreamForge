@@ -7,7 +7,7 @@
  * first time they are opened.
  */
 
-import { SessionError } from './api.js';
+import { SessionError, warehouseEnabled } from './api.js';
 import { stateBlock, clear, el } from './ui.js';
 import { initTimeline } from './timeline.js';
 
@@ -31,12 +31,18 @@ const DEFAULT_ROUTE = 'upload';
 const title = document.querySelector('#page-title');
 const sidebar = document.querySelector('#sidebar');
 const navToggle = document.querySelector('#nav-toggle');
+const navScrim = document.querySelector('#nav-scrim');
+const quickActions = document.querySelector('#quick-actions');
 
 /** Routes whose module has already run, so revisiting does not re-fetch. */
 const rendered = new Set();
 
 function currentRoute() {
   const name = location.hash.replace(/^#\/?/, '').split('?')[0];
+  if (name === 'warehouse' && !warehouseEnabled) {
+    history.replaceState(null, '', `#/${DEFAULT_ROUTE}`);
+    return DEFAULT_ROUTE;
+  }
   return ROUTES[name] ? name : DEFAULT_ROUTE;
 }
 
@@ -90,14 +96,36 @@ function navigate() {
   showOnly(name);
   title.textContent = ROUTES[name].title;
   document.title = `StreamForge | ${ROUTES[name].title}`;
-  sidebar.classList.remove('is-open');
-  navToggle.setAttribute('aria-expanded', 'false');
+  setNav(false);
   renderPage(name);
 }
 
-navToggle.addEventListener('click', () => {
-  const open = sidebar.classList.toggle('is-open');
+function setNav(open, restoreFocus = false) {
+  sidebar.classList.toggle('is-open', open);
+  navScrim.hidden = !open;
   navToggle.setAttribute('aria-expanded', String(open));
+  if (open) sidebar.querySelector('[aria-current="page"]')?.focus();
+  else if (restoreFocus) navToggle.focus();
+}
+
+navToggle.addEventListener('click', () => setNav(!sidebar.classList.contains('is-open'), true));
+navScrim.addEventListener('click', () => setNav(false, true));
+quickActions.addEventListener('click', (event) => {
+  if (event.target.closest('a')) quickActions.hidePopover();
+});
+sidebar.addEventListener('click', (event) => {
+  if (event.target.closest('a') && sidebar.classList.contains('is-open')) setNav(false, true);
+});
+window.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  const flyout = typeof quickActions.hidePopover === 'function' && document.querySelector('.flyout:popover-open');
+  if (flyout) {
+    event.preventDefault();
+    flyout.hidePopover();
+    document.querySelector(`[popovertarget="${flyout.id}"]:not([popovertargetaction="hide"])`)?.focus();
+  } else if (sidebar.classList.contains('is-open')) {
+    setNav(false, true);
+  }
 });
 
 // A fresh sign-in invalidates whatever the pages rendered while signed out.
@@ -108,5 +136,8 @@ window.addEventListener('streamforge:signedin', () => {
 });
 
 window.addEventListener('hashchange', navigate);
+for (const link of document.querySelectorAll('[data-requires-warehouse]')) {
+  link.hidden = !warehouseEnabled;
+}
 initTimeline();
 navigate();

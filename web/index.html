@@ -3,141 +3,201 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#07111f" />
+    <meta name="theme-color" content="#0a1020" />
     <title>StreamForge | Data Operations</title>
+    <link rel="icon" href="streamforge.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="portal.css" />
   </head>
   <body>
-    <div class="background-orb orb-one"></div>
-    <div class="background-orb orb-two"></div>
-
     <div class="app-shell">
       <aside class="sidebar" id="sidebar">
         <a class="brand" href="#/upload" aria-label="StreamForge home">
-          <span class="brand-mark" aria-hidden="true">S</span>
-          <span>StreamForge</span>
+          <img class="brand-mark" src="streamforge.svg" alt="" width="34" height="34" />
+          <span>StreamForge<small>DATA OPERATIONS</small></span>
         </a>
 
         <nav class="nav" id="nav" aria-label="Platform sections">
           <p class="nav-group">Overview</p>
-          <a class="nav-link" href="#/dashboard" data-route="dashboard">Dashboard</a>
-          <a class="nav-link" href="#/pipeline" data-route="pipeline">Pipeline</a>
+          <a class="nav-link" href="#/dashboard" data-route="dashboard"><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#grid"/></svg><span>Dashboard</span></a>
+          <a class="nav-link" href="#/pipeline" data-route="pipeline"><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#pipeline"/></svg><span>Pipeline</span></a>
 
           <p class="nav-group">Data</p>
-          <a class="nav-link" href="#/upload" data-route="upload">Upload</a>
-          <a class="nav-link" href="#/lake" data-route="lake">Data Lake</a>
-          <a class="nav-link" href="#/warehouse" data-route="warehouse">Warehouse</a>
-          <a class="nav-link" href="#/analytics" data-route="analytics">Analytics</a>
+          <a class="nav-link" href="#/upload" data-route="upload"><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#upload"/></svg><span>Upload</span></a>
+          <a class="nav-link" href="#/lake" data-route="lake"><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#layers"/></svg><span>Data Lake</span></a>
+          <a class="nav-link" href="#/warehouse" data-route="warehouse" data-requires-warehouse hidden><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#database"/></svg><span>Warehouse</span></a>
+          <a class="nav-link" href="#/analytics" data-route="analytics"><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#chart"/></svg><span>Analytics</span></a>
 
           <p class="nav-group">Governance</p>
-          <a class="nav-link" href="#/lineage" data-route="lineage">Lineage</a>
-          <a class="nav-link" href="#/metadata" data-route="metadata">Metadata</a>
+          <a class="nav-link" href="#/lineage" data-route="lineage"><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#branch"/></svg><span>Lineage</span></a>
+          <a class="nav-link" href="#/metadata" data-route="metadata"><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#file"/></svg><span>Metadata</span></a>
 
           <p class="nav-group">Operations</p>
-          <a class="nav-link" href="#/monitoring" data-route="monitoring">Monitoring</a>
-          <a class="nav-link" href="#/cost" data-route="cost">Cost</a>
+          <a class="nav-link" href="#/monitoring" data-route="monitoring"><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#pulse"/></svg><span>Monitoring</span></a>
+          <a class="nav-link" href="#/cost" data-route="cost"><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#cost"/></svg><span>Cost</span></a>
 
           <p class="nav-group">Platform</p>
-          <a class="nav-link" href="#/architecture" data-route="architecture">Architecture</a>
-          <a class="nav-link" href="#/infrastructure" data-route="infrastructure">Infrastructure</a>
+          <a class="nav-link" href="#/architecture" data-route="architecture"><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#diagram"/></svg><span>Architecture</span></a>
+          <a class="nav-link" href="#/infrastructure" data-route="infrastructure"><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#server"/></svg><span>Infrastructure</span></a>
         </nav>
 
-        <span class="environment"><span class="status-dot"></span> Development</span>
+        <div class="sidebar-foot">
+          <span class="environment"><span class="status-dot" aria-hidden="true"></span> Development workspace</span>
+        </div>
       </aside>
+      <button id="nav-scrim" class="nav-scrim" type="button" aria-label="Close navigation" hidden></button>
 
       <div class="content">
         <header class="topbar">
           <button id="nav-toggle" class="nav-toggle" type="button" aria-controls="sidebar" aria-expanded="false">
-            <span aria-hidden="true">☰</span><span class="visually-hidden">Toggle navigation</span>
+            <svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#menu"/></svg><span class="visually-hidden">Toggle navigation</span>
           </button>
-          <p id="page-title" class="page-title">Upload</p>
-          <span id="session-state" class="session-state"></span>
+          <p class="page-title"><span class="breadcrumb">Workspace <span aria-hidden="true">/</span></span> <span id="page-title">Upload</span></p>
+          <span id="session-state" class="session-state">Signed out</span>
+          <button class="button button-ghost quick-trigger" type="button" popovertarget="quick-actions" aria-label="Quick actions">
+            <svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#bolt"/></svg><span>Quick actions</span><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#chevron"/></svg>
+          </button>
+          <nav id="quick-actions" class="flyout quick-menu" popover aria-labelledby="quick-actions-title">
+            <p id="quick-actions-title" class="eyebrow">QUICK ACTIONS</p>
+            <a href="#/upload" autofocus><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#upload"/></svg><span>Start an upload</span></a>
+            <a href="#/pipeline"><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#pipeline"/></svg><span>View pipeline activity</span></a>
+            <a href="#/warehouse" data-requires-warehouse hidden><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#database"/></svg><span>Open Warehouse</span></a>
+            <a href="sample-customers.csv" download><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#download"/></svg><span>Download sample CSV</span></a>
+          </nav>
         </header>
 
         <main id="view">
-          <!-- Upload: the original console, unchanged. app.js owns everything inside it. -->
-          <section class="page" id="page-upload">
-            <section class="hero">
+          <section class="page" id="page-upload" aria-labelledby="upload-title">
+            <header class="hero">
               <div>
-                <p class="eyebrow">Data operations console</p>
-                <h1>From raw CSV to trusted data.</h1>
-                <p class="hero-copy">Upload customer data securely. StreamForge validates every row, keeps a traceable audit trail, and separates clean data from exceptions.</p>
+                <p class="eyebrow">INGESTION WORKSPACE</p>
+                <h1 id="upload-title">Data intake</h1>
+                <p class="hero-copy">Upload a customer CSV, review the results, and track when the batch is ready to query.</p>
               </div>
-              <div class="feature-list" aria-label="Pipeline features">
-                <span>Encrypted at rest</span><span>Schema validation</span><span>Event-driven</span>
-              </div>
-            </section>
-
-            <section class="console-card">
-              <div class="console-heading">
-                <div>
-                  <p class="eyebrow">Pipeline intake</p>
-                  <h2>Upload a customer CSV</h2>
-                </div>
-                <button id="login" class="button button-primary">Sign in to continue <span aria-hidden="true">→</span></button>
-              </div>
-
-              <section id="app" hidden>
-                <div class="upload-grid">
-                  <label class="dropzone" for="file">
-                    <input id="file" type="file" accept=".csv,text/csv" />
-                    <span class="upload-icon" aria-hidden="true">↑</span>
-                    <span class="dropzone-title">Choose a CSV file</span>
-                    <span class="dropzone-copy">CSV files up to 10 MB</span>
-                    <span id="selected-file" class="selected-file" hidden></span>
-                  </label>
-                  <div class="upload-action">
-                    <p>Files are encrypted with AWS KMS and processed asynchronously.</p>
-                    <button id="upload" class="button button-primary" disabled>Upload and process <span aria-hidden="true">→</span></button>
-                  </div>
-                </div>
-              </section>
-
-              <ol id="timeline" class="timeline" aria-label="Processing stages" hidden>
-                <li class="timeline-step" data-stage="upload"><span class="timeline-dot" aria-hidden="true"></span><span class="timeline-label">Upload</span></li>
-                <li class="timeline-step" data-stage="validation"><span class="timeline-dot" aria-hidden="true"></span><span class="timeline-label">Validation</span></li>
-                <li class="timeline-step" data-stage="etl"><span class="timeline-dot" aria-hidden="true"></span><span class="timeline-label">Glue ETL</span></li>
-                <li class="timeline-step" data-stage="curated"><span class="timeline-dot" aria-hidden="true"></span><span class="timeline-label">Curated</span></li>
-                <li class="timeline-step" data-stage="complete"><span class="timeline-dot" aria-hidden="true"></span><span class="timeline-label">Complete</span></li>
+              <ol class="hero-flow" aria-label="Pipeline overview">
+                <li><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#file"/></svg><span>Ingest</span><small>S3</small></li>
+                <li><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#check"/></svg><span>Validate</span><small>Lambda</small></li>
+                <li><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#layers"/></svg><span>Curate</span><small>Glue</small></li>
               </ol>
+            </header>
 
-              <div id="status-region" class="status-region" aria-live="polite" hidden>
-                <span id="status-icon" class="status-icon" aria-hidden="true"></span>
-                <p id="message"></p>
+            <div class="upload-workspace">
+              <div class="upload-main">
+                <section class="console-card" aria-labelledby="console-title">
+                  <div class="console-heading">
+                    <div>
+                      <p class="eyebrow">NEW BATCH</p>
+                      <h2 id="console-title">Upload a customer CSV</h2>
+                    </div>
+                    <a class="button button-ghost sample-link" href="sample-customers.csv" download><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#download"/></svg> Sample CSV</a>
+                  </div>
+
+                  <div id="sign-in-panel" class="sign-in-panel">
+                    <div class="sign-in-copy"><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#lock"/></svg><p>Sign in to upload data and access your batch’s downloads.</p></div>
+                    <button id="login" class="button button-primary" type="button">Sign in to continue <span aria-hidden="true">→</span></button>
+                  </div>
+                  <section id="app" hidden>
+                    <div class="upload-grid">
+                      <label id="dropzone" class="dropzone" for="file">
+                        <input id="file" type="file" accept=".csv,text/csv" aria-describedby="file-help" />
+                        <span class="upload-icon" aria-hidden="true">
+                          <svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#upload"/></svg>
+                        </span>
+                        <span class="dropzone-title">Drop a CSV or choose a file</span>
+                        <span id="file-help" class="dropzone-copy">One .csv file, up to 10 MB</span>
+                        <span id="selected-file" class="selected-file" aria-live="polite" hidden></span>
+                      </label>
+                      <div class="upload-action">
+                        <p><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#lock"/></svg> Encrypted at rest</p>
+                        <button id="upload" class="button button-primary" type="button" disabled>Upload and process <span aria-hidden="true">→</span></button>
+                      </div>
+                    </div>
+                  </section>
+                </section>
+
+                <section class="batch-card" aria-labelledby="batch-title">
+                  <div class="console-heading">
+                    <h2 id="batch-title">Batch activity</h2>
+                  </div>
+                  <ol id="timeline" class="timeline" aria-label="Batch stages" hidden>
+                    <li class="timeline-step" data-stage="upload"><span class="timeline-dot" aria-hidden="true">1</span><span class="timeline-label">Upload</span><small class="timeline-note">Pending</small></li>
+                    <li class="timeline-step" data-stage="validation"><span class="timeline-dot" aria-hidden="true">2</span><span class="timeline-label">Validate</span><small class="timeline-note">Pending</small></li>
+                    <li class="timeline-step" data-stage="curation"><span class="timeline-dot" aria-hidden="true">3</span><span class="timeline-label">Curate</span><small class="timeline-note">Pending</small></li>
+                  </ol>
+
+                  <div id="status-region" class="status-region" hidden>
+                    <span class="status-icon" aria-hidden="true"></span>
+                    <p id="message" role="status"></p>
+                    <button id="retry-status" class="button button-ghost" type="button" hidden>Check status</button>
+                  </div>
+
+                  <section id="result" class="result-card" hidden aria-live="polite">
+                    <div class="result-heading">
+                      <div>
+                        <p class="eyebrow">VALIDATION RESULT</p>
+                        <h2>Validation complete</h2>
+                      </div>
+                      <span id="result-batch" class="batch-id"></span>
+                    </div>
+
+                    <div class="metrics" aria-label="Processing metrics">
+                      <article><span>Total rows</span><strong id="total-records">—</strong></article>
+                      <article class="metric-valid"><span>Valid rows</span><strong id="valid-records">—</strong></article>
+                      <article class="metric-invalid"><span>Rejected rows</span><strong id="invalid-records">—</strong></article>
+                    </div>
+
+                    <div class="result-meta">
+                      <span id="result-file"></span><span id="result-time"></span>
+                    </div>
+
+                    <div class="downloads">
+                      <div>
+                        <h3>Outputs</h3>
+                        <p>Download links expire after 15 minutes.</p>
+                      </div>
+                      <div class="download-actions">
+                        <a id="download-clean" class="button button-secondary" target="_blank" rel="noopener" hidden>Download clean data <span aria-hidden="true">↓</span></a>
+                        <a id="download-rejected" class="button button-ghost" target="_blank" rel="noopener" hidden>Download rejected rows <span aria-hidden="true">↓</span></a>
+                      </div>
+                    </div>
+                    <div id="curation-panel" class="curation-panel" hidden>
+                      <div><h3>Analytics curation</h3><p id="curation-message" role="status"></p></div>
+                      <a id="curation-link" class="button button-ghost" href="#/pipeline">View pipeline <span aria-hidden="true">→</span></a>
+                    </div>
+                  </section>
+                </section>
               </div>
-
-              <section id="result" class="result-card" hidden aria-live="polite">
-                <div class="result-heading">
-                  <div>
-                    <p class="eyebrow">Processing result</p>
-                    <h2 id="result-title">Batch complete</h2>
-                  </div>
-                  <span id="result-batch" class="batch-id"></span>
-                </div>
-
-                <div class="metrics" aria-label="Processing metrics">
-                  <article><span>Total rows</span><strong id="total-records">—</strong></article>
-                  <article class="metric-valid"><span>Valid rows</span><strong id="valid-records">—</strong></article>
-                  <article class="metric-invalid"><span>Rejected rows</span><strong id="invalid-records">—</strong></article>
-                </div>
-
-                <div class="result-meta">
-                  <span id="result-file"></span><span id="result-time"></span>
-                </div>
-
-                <div class="downloads">
-                  <div>
-                    <h3>Outputs</h3>
-                    <p>Download links expire after 15 minutes.</p>
-                  </div>
-                  <div class="download-actions">
-                    <a id="download-clean" class="button button-secondary" target="_blank" rel="noopener" hidden>Download clean data <span aria-hidden="true">↓</span></a>
-                    <a id="download-rejected" class="button button-ghost" target="_blank" rel="noopener" hidden>Download rejected rows <span aria-hidden="true">↓</span></a>
-                  </div>
-                </div>
-              </section>
-            </section>
+              <aside class="upload-guide" aria-labelledby="guide-title">
+                <div class="guide-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#code"/></svg></div>
+                <h2 id="guide-title">CSV requirements</h2>
+                <p>Include these four columns in your header row.</p>
+                <ul class="schema-list">
+                  <li><code>customer_id</code><span>Unique ID</span></li>
+                  <li><code>name</code><span>Required</span></li>
+                  <li><code>email</code><span>Valid address</span></li>
+                  <li><code>sales</code><span>Number</span></li>
+                </ul>
+                <div class="guide-note"><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#branch"/></svg><p>Rejected rows go into a separate file. Valid rows continue through the pipeline.</p></div>
+                <button class="button button-ghost guide-trigger" type="button" popovertarget="csv-guide"><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#info"/></svg> Open CSV guide</button>
+                <aside id="csv-guide" class="flyout guide-flyout" popover aria-labelledby="csv-guide-title">
+                  <header class="flyout-heading">
+                    <div><p class="eyebrow">UPLOAD HELP</p><h2 id="csv-guide-title">CSV format guide</h2></div>
+                    <button class="button button-ghost icon-button" type="button" popovertarget="csv-guide" popovertargetaction="hide" aria-label="Close CSV guide" autofocus><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#close"/></svg></button>
+                  </header>
+                  <p class="flyout-copy">Start with the four required headers. Each file can be up to 10 MB.</p>
+                  <pre class="code-block"><code>customer_id,name,email,sales
+1,Demo,ops@example.com,250</code></pre>
+                  <h3>What validation checks</h3>
+                  <ul class="note-list">
+                    <li><strong>Customer ID:</strong> required and unique within the file.</li>
+                    <li><strong>Name:</strong> must not be blank.</li>
+                    <li><strong>Email:</strong> must be a valid address.</li>
+                    <li><strong>Sales:</strong> must be a number.</li>
+                  </ul>
+                  <a class="button button-secondary" href="sample-customers.csv" download><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#download"/></svg> Download sample CSV</a>
+                </aside>
+              </aside>
+            </div>
           </section>
 
           <!-- Every other page is rendered into its container by web/pages/*.js -->
@@ -154,7 +214,7 @@
           <section class="page" id="page-infrastructure" hidden></section>
         </main>
 
-        <footer>StreamForge · Secure serverless data pipeline</footer>
+        <footer><span>StreamForge</span> <span>Serverless data operations</span></footer>
       </div>
     </div>
 

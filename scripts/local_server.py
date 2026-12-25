@@ -227,7 +227,10 @@ class Handler(SimpleHTTPRequestHandler):
             return
 
         if route.path == "/status":
-            self.handle_status(query.get("key", [""])[0])
+            if query.get("stage") == ["curation"]:
+                self.send_json(200, {"curation": "NOT_CONFIGURED"})
+            else:
+                self.handle_status(query.get("key", [""])[0])
             return
 
         if route.path == "/download":

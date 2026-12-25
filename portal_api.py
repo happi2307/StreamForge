@@ -47,7 +47,7 @@ ZONE_PURPOSE = {
     "clean": "Rows that passed every validation rule.",
     "rejected": "Rows that failed validation, kept for audit.",
     "metadata": "One lineage manifest per processed batch.",
-    "curated": "Partitioned Parquet, ready for Athena and the serving layer.",
+    "curated": "Partitioned Parquet, ready for Athena.",
     "quarantine": "Rows the Glue transform could not process.",
     "athena_results": "Encrypted query output.",
 }
@@ -521,16 +521,15 @@ def pipeline(event: dict[str, Any], s3: Any) -> dict[str, Any]:
             "status": "healthy",
             "detail": _env("ATHENA_WORKGROUP") or "streamforge-phase3",
         },
-        {
+    ]
+    if _env("AURORA_CLUSTER_ARN") and _env("AURORA_SECRET_ARN"):
+        components.append({
             "name": "Aurora PostgreSQL",
             "service": "Amazon RDS",
             "role": "Relational serving layer, queried read-only by the Warehouse page",
-            "status": "not-deployed" if not _env("AURORA_CLUSTER_ARN") else "idle",
-            "detail": "Phase 5 is not deployed in this environment"
-            if not _env("AURORA_CLUSTER_ARN")
-            else "Serving database configured; inspect batch audit logs to verify loads",
-        },
-    ]
+            "status": "idle",
+            "detail": "Serving database configured; inspect batch audit logs to verify loads",
+        })
 
     return {
         "components": components,
@@ -654,7 +653,8 @@ def warehouse(event: dict[str, Any], _s3: Any) -> dict[str, Any]:
     if not cluster_arn or not secret_arn:
         return {
             "deployed": False,
-            "reason": "Phase 5 is not deployed in this environment, so there is no Aurora cluster to inspect.",
+            "state": "NOT_CONFIGURED",
+            "reason": "Warehouse is not configured in this environment.",
         }
 
     def load() -> dict[str, Any]:
@@ -669,15 +669,18 @@ def warehouse(event: dict[str, Any], _s3: Any) -> dict[str, Any]:
                 formatRecordsAs="JSON",
             )
             sections[name] = json.loads(response.get("formattedRecords", "[]"))
-        return {"deployed": True, "database": database, **sections}
+        return {"deployed": True, "state": "READY", "database": database, **sections}
 
     try:
         return _cached("warehouse", load, ttl=300)
     except ClientError as exc:
         code = exc.response.get("Error", {}).get("Code", "unknown")
+        if code == "DatabaseResumingException":
+            return {"deployed": False, "state": "RESUMING"}
         return {
             "deployed": False,
-            "reason": f"Aurora is configured but unreachable ({code}). The cluster may be paused or the Data API disabled.",
+            "state": "UNAVAILABLE",
+            "reason": f"The Aurora Data API could not load the warehouse schema ({code}).",
         }
 
 
@@ -686,12 +689,7 @@ def warehouse(event: dict[str, Any], _s3: Any) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 def etl(event: dict[str, Any], s3: Any) -> dict[str, Any]:
-    """Downstream progress for the upload timeline.
-
-    /status reports Phase 1 only, so without this the Glue and Curated stages
-    could never light up and a working pipeline looked identical to a broken
-    one. Deliberately uncached: the timeline polls it while a run is in flight.
-    """
+    """Recent pipeline-wide Glue runs, not attributable to one upload."""
     job_name = _env("GLUE_JOB_NAME")
     result: dict[str, Any] = {"job_name": job_name, "state": "UNKNOWN", "runs": []}
 

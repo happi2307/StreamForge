@@ -7,21 +7,19 @@ import { stackedBarChart, barChart, VALID_COLOR, REJECTED_COLOR } from '../chart
 export async function render(target) {
   const data = await cachedApi('/api/dashboard');
 
-  target.append(pageHeader(
-    'Dashboard',
-    'Every figure here is derived from the lineage manifests the pipeline writes for each batch, not from a sample or a cache.',
-  ));
-
-  target.append(cardGrid([
-    statCard('Files processed', formatNumber(data.files_processed)),
-    statCard('Records processed', formatNumber(data.records_processed)),
-    statCard('Success rate', data.success_rate === null ? '—' : `${data.success_rate}%`, 'Rows passing validation'),
-    statCard('Rejected records', formatNumber(data.failed_records), 'Kept for audit'),
-    statCard('Curated objects', formatNumber(data.curated_objects), 'Partitioned Parquet'),
-    statCard('Quarantined', formatNumber(data.quarantined_objects), 'Transform failures'),
-    statCard('Storage used', formatBytes(data.storage_bytes), 'Across all zones'),
-    statCard('Latest batch', data.latest_batch ? formatDate(data.latest_batch.phase1_processed_timestamp) : '—'),
+  target.append(el('div', { class: 'page-intro' }, [
+    pageHeader('Dashboard', 'Track ingestion volume, validation quality, and storage across the pipeline.'),
+    el('a', { class: 'button button-primary', href: '#/upload', text: 'New upload →' }),
   ]));
+
+  const overview = cardGrid([
+    statCard('Files processed', formatNumber(data.files_processed), 'Completed validation batches'),
+    statCard('Rows processed', formatNumber(data.records_processed), 'Valid and rejected'),
+    statCard('Validation pass rate', data.success_rate === null ? '—' : `${data.success_rate}%`, 'Share of rows accepted'),
+    statCard('Rejected rows', formatNumber(data.failed_records), 'Separated for review'),
+  ]);
+  overview.classList.add('dashboard-kpis');
+  target.append(overview);
 
   const daily = (data.daily || []).map((d) => ({
     label: d.date.slice(5),
@@ -40,15 +38,22 @@ export async function render(target) {
   });
 
   const storage = barChart({
-    title: 'Storage by zone',
+    title: 'Bytes by zone',
     data: (data.storage_by_zone || []).map((z) => ({ label: z.zone, value: z.bytes })),
     format: formatBytes,
   });
 
-  target.append(panel('Processing activity', [
-    el('div', { class: 'chart-row' }, [
+  target.append(el('div', { class: 'dashboard-activity' }, [
+    panel('Validation activity', [
       processing || stateBlock('empty', 'No batches processed yet. Upload a CSV to populate this chart.'),
+    ]),
+    panel('Data lake', [
       storage || stateBlock('empty', 'No objects stored yet.'),
+      el('dl', { class: 'storage-totals' }, [
+        el('div', {}, [el('dt', { text: 'Total storage' }), el('dd', { text: formatBytes(data.storage_bytes) })]),
+        el('div', {}, [el('dt', { text: 'Curated objects' }), el('dd', { text: formatNumber(data.curated_objects) })]),
+        el('div', {}, [el('dt', { text: 'Quarantined' }), el('dd', { text: formatNumber(data.quarantined_objects) })]),
+      ]),
     ]),
   ]));
 

@@ -1,0 +1,4 @@
+customer_id,name,email,sales
+demo-001,Example Supply,demo-supply@example.com,250
+demo-002,Example Parts,demo-parts@example.com,375
+demo-003,Example Rejected,invalid-email,100

@@ -7,10 +7,11 @@ happen without opening the AWS console.
 Upload a file and it is validated row by row, split into clean and rejected
 outputs, transformed into partitioned Parquet, catalogued for Athena, and
 surfaced on twelve pages covering the lake, the warehouse, lineage, monitoring
-and cost. Every hop is event-driven; nothing polls and nothing is started by
-hand.
+and cost. The backend runs automatically from events. The browser polls for
+validation results and batch curation status so users can follow progress.
 
-**Live:** https://d27fbjnqnw3vzk.cloudfront.net (Cognito sign-in required)
+**Live AWS dev:** [StreamForge](https://d27fbjnqnw3vzk.cloudfront.net/) (Cognito sign-in required).
+The warehouse is enabled in this deployment; local mock mode hides it. Production is not deployed.
 
 ---
 
@@ -31,36 +32,19 @@ hand.
 ## What it does
 
 ```text
-   Browser
-      │  presigned PUT (no AWS credentials in the page)
-      ▼
-  ┌────────────┐   EventBridge    ┌──────────────────┐
-  │  S3 raw    │─────────────────▶│ Phase 1 Lambda   │  validate + split
-  └────────────┘  Object Created  └────────┬─────────┘
-                                           │
-                    ┌──────────────────────┼──────────────────────┐
-                    ▼                      ▼                      ▼
-              ┌───────────┐         ┌────────────┐        ┌──────────────┐
-              │ S3 clean  │         │S3 rejected │        │ S3 metadata  │
-              └─────┬─────┘         └────────────┘        │  (manifest)  │
-                    │ EventBridge                         └──────────────┘
-                    ▼
-             ┌──────────────┐   Glue workflow + EVENT trigger
-             │  Glue ETL    │   business transforms, Parquet
-             └──────┬───────┘
-                    │
-          ┌─────────┴─────────┐
-          ▼                   ▼
-    ┌────────────┐     ┌───────────────┐
-    │ S3 curated │     │ S3 quarantine │  reason=invalid_sales/...
-    │  Parquet   │     └───────────────┘
-    └─────┬──────┘
-          │
-          ▼
-     ┌─────────┐        ┌──────────────────────┐
-     │ Athena  │        │ Aurora PostgreSQL    │  schema deployed,
-     └─────────┘        │ (Serverless v2)      │  read-only from the portal
-                        └──────────────────────┘
+Browser ── presigned PUT ──▶ S3 raw ── EventBridge ──▶ Validation Lambda
+                                                      ├─▶ S3 clean CSV
+                                                      ├─▶ S3 rejected CSV
+                                                      └─▶ Validation manifest
+                                                             │ EventBridge
+                                                             ▼
+                         S3 clean CSV ───────────────▶ Glue workflow
+                                                      ├─▶ Quarantine
+                                                      ├─▶ Curated Parquet + Catalog ─▶ Athena
+                                                      └─▶ Serving manifest
+                                                             │ EventBridge
+                                                             ▼
+                                                     Loader Lambda ─▶ Aurora PostgreSQL
 ```
 
 Validation answers *"is this row well formed?"* and produces the CSVs you
@@ -94,7 +78,7 @@ Twelve pages, built as plain ES modules with no build step and no
 |---|---|
 | **Dashboard** | Platform totals and daily processing, from the lineage manifests |
 | **Pipeline** | Component health and the most recent batches |
-| **Upload** | The original console, plus a live processing timeline |
+| **Upload** | CSV intake, validation results, output downloads, and batch curation status |
 | **Data Lake** | All seven S3 zones, browsable to the object, with partitions |
 | **Warehouse** | Aurora schemas, tables and columns via the RDS Data API |
 | **Analytics** | Revenue, categories and top customers, via Athena over curated Parquet |
@@ -105,17 +89,19 @@ Twelve pages, built as plain ES modules with no build step and no
 | **Architecture** | Six zoomable diagrams: platform, lake, serving, CI/CD, security, monitoring |
 | **Infrastructure** | Each service mapped to the Terraform module that creates it |
 
-The upload timeline polls `GET /api/etl` for the real Glue run state, so the
-Glue and Curated stages reflect what actually happened rather than sitting grey.
+The upload view shows CSV downloads as soon as validation completes. It checks
+that batch's curation manifest separately; queryable Parquet and an Aurora load
+are different milestones. Warehouse retries briefly when Aurora resumes from idle.
 
 ### API
 
-All routes sit behind the same Cognito JWT authorizer. Nothing is public.
+The portal shell is publicly reachable. Data routes require a Cognito JWT, and
+upload status and download links are scoped to the signed-in user's upload.
 
 | Route | Purpose |
 |---|---|
 | `POST /uploads` | Issue a presigned PUT for the raw bucket |
-| `GET /status` | Phase 1 result for one upload |
+| `GET /status` | Validation result, or curation status with `stage=curation` |
 | `GET /api/dashboard` | Aggregated manifest totals and daily series |
 | `GET /api/storage` | Per-zone totals, or a listing when `?zone=` is given |
 | `GET /api/metadata` | Manifests, filtered and paginated |
@@ -124,7 +110,7 @@ All routes sit behind the same Cognito JWT authorizer. Nothing is public.
 | `GET /api/pipeline` | Component health and recent batches |
 | `GET /api/analytics` | Athena aggregates over the curated table |
 | `GET /api/warehouse` | Aurora schema via the RDS Data API |
-| `GET /api/etl` | Glue run state, for the upload timeline |
+| `GET /api/etl` | Recent Glue job activity across the pipeline |
 
 `dashboard_api.py` owns the upload path and delegates every `GET /api/*` route
 to `portal_api.py`, which is kept separate so the upload path stays small and
@@ -313,19 +299,15 @@ Measured from Cost Explorer, not estimated. August 2026 gross usage was
 |---|---:|---|
 | AWS WAF | $7.00 | Web ACL on CloudFront, $5/month before a single request |
 | KMS | $2.00 | Two customer-managed keys |
-| Aurora Serverless v2 | ~$1–3 | `min_capacity = 0`, idles to zero |
+| RDS | <$0.01 | Historical usage in this snapshot, not current warehouse spend |
 | S3, Lambda, Glue, Athena, API Gateway, CloudFront, Cognito | ~$0.00 | Inside the free tier at this volume |
 
 Two decisions keep the serving layer cheap:
 
-- **`min_capacity = 0` with auto-pause.** The default 0.5 ACU floor bills
-  continuously, roughly $45/month for an idle cluster. Scale-to-zero needs
-  a supported Aurora version; the module defaults to PostgreSQL 17.9.
+- **`min_capacity = 0` with auto-pause.** The dev cluster can pause when idle.
+  Scale-to-zero needs a supported Aurora version.
 - **The RDS Data API instead of in-VPC access.** The loader and portal reach
   private Aurora over IAM without interface endpoints or a NAT gateway.
-
-Together these take the serving layer from about $81/month to the cost of
-Aurora alone. The VPC, subnets and security groups were never the expense.
 
 Full detail and the command to refresh these figures: [docs/cost-estimate.md](docs/cost-estimate.md).
 
@@ -334,7 +316,7 @@ Full detail and the command to refresh these figures: [docs/cost-estimate.md](do
 ## Testing
 
 ```bash
-node --test web/app.test.js web/ui.test.mjs   # 22 tests, no dependencies
+node --test web/app.test.js web/ui.test.mjs   # no dependencies
 python migration/tests/test_migration.py      # 6 tests
 terraform -chdir=terraform/environments/dev validate
 ```

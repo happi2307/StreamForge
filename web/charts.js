@@ -4,20 +4,8 @@
  * No charting library: the CloudFront CSP is `default-src 'self'`, so a CDN
  * copy is blocked, and this project has no build step to bundle one.
  *
- * PALETTE -- validated, not chosen by eye. Checked with the dataviz skill's
- * validator against this page's dark surface (#0d1a2c):
- *
- *   categorical  #27a494 #b3822a #4a8ff0 #e2657e
- *       lightness band, chroma floor, CVD separation, normal-vision floor and
- *       contrast: all PASS (worst adjacent dE 12.9 deutan / 17.8 normal)
- *   sequential   #1f7a70 #27a494 #45b8aa #6fcabe #9adbd2
- *       monotone lightness, adjacent dL, light-end contrast, single hue: PASS
- *   valid/rejected  #4a8ff0 / #e2657e
- *       dE 17.3 protan, 30.5 tritan. Green/red was rejected outright: it scores
- *       dE 2.5 under deuteranopia, i.e. indistinguishable.
- *
- * Re-validate before changing any value here:
- *   node scripts/validate_palette.js "<hex,...>" --mode dark --surface "#0d1a2c"
+ * Keep the color-vision-tested blue/pink split for valid and rejected rows.
+ * The chart marks retain at least 3:1 contrast on the dark panel surface.
  */
 
 import { el } from './ui.js';
@@ -25,13 +13,12 @@ import { el } from './ui.js';
 const NS = 'http://www.w3.org/2000/svg';
 
 export const CATEGORICAL = ['#27a494', '#b3822a', '#4a8ff0', '#e2657e'];
-export const SEQUENTIAL = ['#1f7a70', '#27a494', '#45b8aa', '#6fcabe', '#9adbd2'];
 export const VALID_COLOR = '#4a8ff0';
 export const REJECTED_COLOR = '#e2657e';
 
-const SURFACE = '#0d1a2c';
-const GRID = 'rgba(145, 162, 183, .16)';
-const INK_MUTED = '#91a2b7';
+const SURFACE = '#141f36';
+const GRID = '#9bb9f02b';
+const INK_MUTED = '#b0bed9';
 
 function svg(tag, attrs = {}, children = []) {
   const node = document.createElementNS(NS, tag);
@@ -136,11 +123,9 @@ export function barChart({ title, data, format = (v) => String(v), height = 210 
     const barH = max ? (d.value / max) * plotH : 0;
     const x = pad.left + index * slot + (slot - barW) / 2;
     const y = pad.top + plotH - barH;
-    const color = SEQUENTIAL[Math.min(SEQUENTIAL.length - 1, 1 + (index % 3))];
-
     const rect = svg('rect', {
       x, y: barH > 0 ? y : pad.top + plotH - 1, width: barW, height: Math.max(barH, 1),
-      rx: 4, fill: color, class: 'chart-bar',
+      rx: 4, fill: '#809bfc', class: 'chart-bar',
     });
     rect.addEventListener('mouseenter', (e) => tooltip.show(
       [el('strong', { text: d.label }), el('span', { text: format(d.value) })],

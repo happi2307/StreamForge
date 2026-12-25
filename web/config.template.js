@@ -3,4 +3,5 @@ window.STREAMFORGE_CONFIG = {
   cognitoDomain: "${cognito_domain}",
   clientId: "${client_id}",
   redirectUri: "${redirect_uri}",
+  warehouseEnabled: ${warehouse_enabled},
 };

@@ -6,6 +6,7 @@
  */
 
 import { el, pageHeader, panel, badge } from '../ui.js';
+import { warehouseEnabled } from '../api.js';
 
 const SERVICES = [
   {
@@ -27,7 +28,7 @@ const SERVICES = [
   {
     name: 'IAM',
     purpose: 'Least-privilege execution roles, one per function, scoped to the exact buckets and prefixes each needs.',
-    resources: 'Execution roles for the Phase 1 processor, the dashboard API, the Glue jobs and the Phase 5 loader.',
+    resources: 'Execution roles for the validator, dashboard API and Glue jobs.',
     configuration: 'Inline policies generated from aws_iam_policy_document, with conditions on s3:prefix where applicable.',
     security: 'No wildcard resource ARNs outside of CloudWatch metrics, which are namespace-conditioned.',
     module: 'terraform/modules/phase1_runtime',
@@ -50,10 +51,11 @@ const SERVICES = [
   },
   {
     name: 'Secrets Manager',
+    requiresWarehouse: true,
     purpose: 'Holds the Aurora master credentials, generated and rotated by RDS rather than set by a human.',
     resources: 'A managed master-user secret, encrypted with the project CMK.',
     configuration: 'manage_master_user_password is enabled, so the password never appears in Terraform state.',
-    security: 'Read access limited to the loader and validation execution roles.',
+    security: 'Warehouse access is scoped to the configured RDS secret.',
     module: 'terraform/modules/phase5_serving',
   },
   {
@@ -97,6 +99,7 @@ export function render(target) {
   ));
 
   for (const service of SERVICES) {
+    if (service.requiresWarehouse && !warehouseEnabled) continue;
     target.append(panel(service.name, [
       el('dl', { class: 'detail-list' }, [
         el('dt', { text: 'Purpose' }), el('dd', { text: service.purpose }),

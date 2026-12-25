@@ -287,13 +287,13 @@ variable "phase3_athena_workgroup_description" {
 variable "phase3_curated_table_name" {
   description = "Name of the Phase 3 curated Glue table."
   type        = string
-  default     = "customers_curated_v2"
+  default     = "customers_curated_v3"
 }
 
 variable "phase3_curated_prefix" {
   description = "Curated prefix used by the Phase 3 dataset and Glue job."
   type        = string
-  default     = "customers-v2"
+  default     = "customers-v3"
 }
 
 variable "phase3_pipeline_version" {

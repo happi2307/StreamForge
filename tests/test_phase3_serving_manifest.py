@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 import sys
@@ -52,7 +53,7 @@ def test_glue_retries_only_incomplete_batch_and_commits_parquet_manifest(monkeyp
     s3.put_object.side_effect = lambda Bucket, Key, Body, **_: objects.update({(Bucket, Key): Body})
     glue = Mock()
     glue.get_table.return_value = {"Table": {"StorageDescriptor": {"Columns": []}}}
-    glue.create_partition.side_effect = [RuntimeError("catalog temporarily unavailable"), {}]
+    glue.create_partition.side_effect = [RuntimeError("catalog temporarily unavailable"), {}, {}]
     clients = {"s3": s3, "glue": glue, "cloudwatch": Mock()}
     monkeypatch.setattr(transform_job.boto3, "client", clients.__getitem__)
 
@@ -79,6 +80,7 @@ def test_glue_retries_only_incomplete_batch_and_commits_parquet_manifest(monkeyp
     assert ready_key not in objects
     assert transform_job.run_job(config)["rows_written"] == 1
     assert transform_job.run_job(config)["rows_written"] == 0
+    assert "`sales` decimal(18,2)" in spark.createDataFrame.call_args.kwargs["schema"]
 
     assert writer.save.call_count == 2
     assert writer.save.call_args_list[0] == writer.save.call_args_list[1]
@@ -89,3 +91,7 @@ def test_glue_retries_only_incomplete_batch_and_commits_parquet_manifest(monkeyp
     partition = glue.create_partition.call_args.kwargs["PartitionInput"]
     assert partition["Values"] == ["2026", "07", "11"]
     assert partition["StorageDescriptor"]["Location"] == "s3://curated/customers/year=2026/month=07/day=11/"
+
+    # A backfill ignores the completion marker and writes the batch again.
+    backfill = dataclasses.replace(config, reprocess_all=True)
+    assert transform_job.run_job(backfill)["rows_written"] == 1

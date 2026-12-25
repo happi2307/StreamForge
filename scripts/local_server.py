@@ -376,6 +376,7 @@ class Handler(SimpleHTTPRequestHandler):
                 "total_records": manifest["total_records"],
                 "valid_records": manifest["valid_records"],
                 "invalid_records": manifest["invalid_records"],
+                "rejection_reasons": manifest.get("rejection_reasons") or {},
                 "downloads": downloads,
             },
         )

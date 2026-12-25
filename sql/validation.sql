@@ -17,8 +17,7 @@ WHERE batch_id = :batch_id;
 -- Mandatory fields present. missing_* must all be 0.
 SELECT
     count(*) FILTER (WHERE customer_id IS NULL OR customer_id = '') AS missing_customer_id,
-    count(*) FILTER (WHERE sales IS NULL)                           AS missing_sales,
-    count(*) FILTER (WHERE sales < 0)                               AS negative_sales
+    count(*) FILTER (WHERE sales IS NULL)                           AS missing_sales
 FROM staging.customers
 WHERE batch_id = :batch_id;
 

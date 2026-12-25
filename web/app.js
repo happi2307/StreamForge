@@ -15,6 +15,8 @@ const resultBatch = document.querySelector('#result-batch');
 const totalRecords = document.querySelector('#total-records');
 const validRecords = document.querySelector('#valid-records');
 const invalidRecords = document.querySelector('#invalid-records');
+const rejectionReasons = document.querySelector('#rejection-reasons');
+const reasonList = document.querySelector('#reason-list');
 const resultFile = document.querySelector('#result-file');
 const resultTime = document.querySelector('#result-time');
 const downloadClean = document.querySelector('#download-clean');
@@ -85,12 +87,28 @@ function formatTimestamp(timestamp) {
   return `Processed ${new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(timestamp))}`;
 }
 
+// The API sends counts keyed by reason; older batches have none.
+function renderReasons(reasons) {
+  const entries = Object.entries(reasons || {}).sort(([, a], [, b]) => b - a);
+  reasonList.replaceChildren(...entries.map(([reason, count]) => {
+    const item = document.createElement('li');
+    const label = document.createElement('span');
+    const total = document.createElement('strong');
+    label.textContent = reason;
+    total.textContent = count;
+    item.append(label, total);
+    return item;
+  }));
+  rejectionReasons.hidden = entries.length === 0;
+}
+
 function renderResult(status, key) {
   result.hidden = false;
   resultBatch.textContent = `Batch ${status.batch_id}`;
   totalRecords.textContent = status.total_records ?? '—';
   validRecords.textContent = status.valid_records ?? '—';
   invalidRecords.textContent = status.invalid_records ?? '—';
+  renderReasons(status.rejection_reasons);
   resultFile.textContent = status.source_filename ? `Source: ${status.source_filename}` : '';
   resultTime.textContent = formatTimestamp(status.processed_timestamp);
 

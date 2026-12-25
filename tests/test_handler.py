@@ -82,6 +82,8 @@ def test_handler_writes_clean_and_rejected(monkeypatch: pytest.MonkeyPatch) -> N
     rejected = client.puts[("dataflow-rejected", "customers.csv")].decode("utf-8")
     assert "101,John" in clean and "104,Raj" in clean
     assert "102," in rejected and "103,Sam" in rejected
+    assert rejected.splitlines()[0] == "customer_id,name,email,sales,rejection_reason"
+    assert "rejection_reason" not in clean
 
 
 def test_handler_writes_metadata_manifest(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -100,6 +102,7 @@ def test_handler_writes_metadata_manifest(monkeypatch: pytest.MonkeyPatch) -> No
     assert manifest["lambda_request_id"] == "request-123"
     assert manifest["valid_records"] == 2
     assert manifest["invalid_records"] == 2
+    assert manifest["rejection_reasons"] == {"name is missing": 1, "email is not valid": 1}
     assert manifest["phase1_batch_id"]
 
 

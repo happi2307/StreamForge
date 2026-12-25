@@ -20,14 +20,12 @@ import sys
 import time
 from pathlib import Path
 
-import pandas as pd
-
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 # Import the shared validation logic ("lambda" is a reserved keyword).
-validate_and_split = importlib.import_module("lambda.validator").validate_and_split
+validator = importlib.import_module("lambda.validator")
 metadata = importlib.import_module("lambda.metadata")
 
 BUCKETS = ROOT / "local_buckets"
@@ -45,8 +43,8 @@ def process_file(path: Path) -> dict[str, int]:
     start = time.perf_counter()
     LOGGER.info("Processing %s", path.name)
 
-    data = pd.read_csv(path)
-    clean, rejected = validate_and_split(data)
+    data = validator.read_customer_csv(path)
+    clean, rejected = validator.validate_and_split(data)
 
     CLEAN.mkdir(parents=True, exist_ok=True)
     REJECTED.mkdir(parents=True, exist_ok=True)
@@ -77,6 +75,7 @@ def process_file(path: Path) -> dict[str, int]:
         total_records=stats["total_records"],
         valid_records=stats["valid_records"],
         invalid_records=stats["invalid_records"],
+        rejection_reasons=validator.count_rejection_reasons(rejected),
         execution_duration_ms=duration_ms,
     )
     manifest_key = metadata.build_manifest_key(path.name)

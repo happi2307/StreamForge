@@ -123,7 +123,7 @@ idempotent by `batch_id`, replaying is always safe.
 ## Validation
 
 **Pre-merge** (against staging): row count > 0, mandatory fields present,
-non-negative numeric sales, no duplicate business keys.
+sales present, no duplicate business keys.
 **Post-merge**: source row count equals destination row count for the batch,
 staged total sales equals loaded total sales, and no duplicate customers in
 production. Any failed invariant aborts the transaction. Queries are in

@@ -1,4 +1,3 @@
-customer_id,name,email,sales
-102,,mary@gmail.com,600
-103,Sam,samgmail.com,700
-
+customer_id,name,email,sales,rejection_reason
+102,,mary@gmail.com,600,name is missing
+103,Sam,samgmail.com,700,email is not valid

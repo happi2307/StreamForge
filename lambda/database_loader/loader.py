@@ -24,6 +24,11 @@ import tempfile
 from datetime import datetime, timezone
 from typing import Any, Iterable, Mapping, Sequence
 
+try:  # Flat in the Lambda package, a package import in the repository.
+    from sales_rules import normalize_customer_id, parse_sales
+except ImportError:
+    from shared.sales_rules import normalize_customer_id, parse_sales
+
 
 # Curated column that identifies a batch, and the staging column it maps to.
 CURATED_BATCH_COLUMN = "phase3_batch_id"
@@ -116,22 +121,6 @@ def extract_batch_id(rows: Sequence[Mapping[str, Any]]) -> str:
     return ids.pop()
 
 
-def _coerce_sales(value: Any) -> int:
-    """Return ``value`` as a non-negative integer or raise ``ValueError``."""
-    if value is None or value == "":
-        raise ValueError("sales is missing")
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        raise ValueError("sales is not a valid number") from None
-    if not number.is_integer():
-        raise ValueError("sales must be a whole number")
-    result = int(number)
-    if result < 0:
-        raise ValueError("sales must be non-negative")
-    return result
-
-
 def normalize_and_validate(
     rows: Iterable[Mapping[str, Any]],
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
@@ -147,9 +136,9 @@ def normalize_and_validate(
     seen: set[str] = set()
 
     for row in rows:
-        customer_id = row.get("customer_id")
+        customer_id = normalize_customer_id(row.get("customer_id"))
         source_file = row.get("source_filename")
-        if customer_id is None or str(customer_id).strip() == "":
+        if not customer_id:
             errors.append(
                 {
                     "customer_id": "",
@@ -159,7 +148,6 @@ def normalize_and_validate(
             )
             continue
 
-        customer_id = str(customer_id).strip()
         if customer_id in seen:
             errors.append(
                 {
@@ -171,7 +159,7 @@ def normalize_and_validate(
             continue
 
         try:
-            sales = _coerce_sales(row.get("sales"))
+            sales = parse_sales(row.get("sales"))
         except ValueError as exc:
             errors.append(
                 {

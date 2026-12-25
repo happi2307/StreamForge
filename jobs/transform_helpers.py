@@ -6,7 +6,13 @@ import string
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Any, Mapping
+
+try:  # Glue puts extra modules on the path flat; the repository uses a package.
+    from sales_rules import normalize_customer_id, parse_sales
+except ImportError:
+    from shared.sales_rules import normalize_customer_id, parse_sales
 
 
 DEFAULT_DATE_FORMATS = ("%Y-%m-%d", "%m/%d/%y", "%m/%d/%Y", "%Y/%m/%d")
@@ -68,20 +74,7 @@ def standardize_date(
     raise ValueError(f"Unsupported date value: {text}")
 
 
-def parse_sales(value: Any) -> int:
-    """Convert sales to an integer value."""
-    if value is None:
-        raise ValueError("sales is missing")
-    text = str(value).strip()
-    if not text:
-        raise ValueError("sales is empty")
-    parsed = float(text)
-    if not parsed.is_integer():
-        raise ValueError("sales must be a whole number")
-    return int(parsed)
-
-
-def categorize_sales(sales: int) -> str:
+def categorize_sales(sales: Decimal) -> str:
     """Return a categorical label for a sales value."""
     if sales < 500:
         return "Low"
@@ -170,6 +163,7 @@ def transform_record(
             key: (" ".join(str(value).split()) if isinstance(value, str) else value)
             for key, value in row.items()
         }
+        curated["customer_id"] = normalize_customer_id(curated.get("customer_id"))
         curated["name"] = normalize_name(curated.get("name"))
         curated["email"] = normalize_email(curated.get("email"))
         curated["sales"] = parse_sales(curated.get("sales"))

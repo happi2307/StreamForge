@@ -56,6 +56,7 @@ def build_processing_manifest(
     valid_records: int,
     invalid_records: int,
     execution_duration_ms: float,
+    rejection_reasons: Mapping[str, int] | None = None,
     lambda_request_id: str | None = None,
 ) -> dict[str, Any]:
     """Build a manifest payload describing one Phase 1 processing run."""
@@ -74,6 +75,7 @@ def build_processing_manifest(
         "total_records": total_records,
         "valid_records": valid_records,
         "invalid_records": invalid_records,
+        "rejection_reasons": dict(rejection_reasons or {}),
         "execution_duration_ms": round(execution_duration_ms, 1),
     }
     if lambda_request_id:

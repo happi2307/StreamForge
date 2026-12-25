@@ -337,8 +337,8 @@ def lineage(event: dict[str, Any], s3: Any) -> dict[str, Any]:
                 "customer_id present",
                 "name present",
                 "email matches pattern",
-                "sales numeric",
-                "duplicate customer_id rejected after first",
+                "sales is an amount with at most two decimals",
+                "duplicate customer_id rejected after first valid row",
             ],
         },
         {

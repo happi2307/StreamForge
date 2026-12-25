@@ -23,6 +23,7 @@ PHASE1_SOURCE_FILES = ("handler.py", "metadata.py", "validator.py")
 DATABASE_LOADER_SOURCE_FILES = ("handler.py", "db.py", "loader.py")
 DATABASE_SCHEMA_FILES = ("schema.sql", "indexes.sql", "constraints.sql")
 DASHBOARD_SOURCE_FILES = ("dashboard_api.py", "portal_api.py")
+SHARED_SOURCE_FILES = ("sales_rules.py",)
 EXCLUDED_RUNTIME_DIRECTORIES = {"__pycache__", "test", "tests", "testing"}
 EXCLUDED_RUNTIME_SUFFIXES = {".pyc", ".pyo"}
 
@@ -37,6 +38,12 @@ def add_tree(archive: ZipFile, source: Path) -> None:
         ):
             continue
         archive.write(file_path, relative_path.as_posix())
+
+
+def copy_shared(staging_directory: Path) -> None:
+    """Place the shared rules beside the entry point, where Lambda imports them."""
+    for filename in SHARED_SOURCE_FILES:
+        shutil.copy2(REPOSITORY_ROOT / "shared" / filename, staging_directory / filename)
 
 
 def package_phase1(output_path: Path) -> None:
@@ -71,6 +78,7 @@ def package_phase1(output_path: Path) -> None:
 
         for filename in PHASE1_SOURCE_FILES:
             shutil.copy2(REPOSITORY_ROOT / "lambda" / filename, staging_directory / filename)
+        copy_shared(staging_directory)
 
         temporary_archive = build_directory / f"{output_path.name}.tmp"
         with ZipFile(temporary_archive, "w", ZIP_DEFLATED) as archive:
@@ -120,6 +128,7 @@ def package_database_loader(output_path: Path) -> None:
 
         for filename in DATABASE_LOADER_SOURCE_FILES:
             shutil.copy2(source_directory / filename, staging_directory / filename)
+        copy_shared(staging_directory)
         shutil.copy2(REPOSITORY_ROOT / "scripts" / "bootstrap_schema.py", staging_directory)
         schema_directory = staging_directory / "database"
         schema_directory.mkdir()

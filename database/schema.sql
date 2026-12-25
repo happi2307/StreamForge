@@ -22,7 +22,7 @@ CREATE UNLOGGED TABLE IF NOT EXISTS staging.customers (
     customer_id         TEXT,
     name                TEXT,
     email               TEXT,
-    sales               BIGINT,
+    sales               NUMERIC(18, 2),
     sales_category      TEXT,
     ingestion_timestamp TEXT,
     processed_timestamp TEXT,
@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS analytics.customers (
     customer_id         TEXT        NOT NULL,
     name                TEXT,
     email               TEXT,
-    sales               BIGINT      NOT NULL DEFAULT 0,
+    sales               NUMERIC(18, 2) NOT NULL DEFAULT 0,
     sales_category      TEXT,
     batch_id            TEXT        NOT NULL,
     processed_timestamp TIMESTAMPTZ,
@@ -58,7 +58,7 @@ CREATE TABLE IF NOT EXISTS analytics.customers (
 CREATE TABLE IF NOT EXISTS analytics.sales (
     sale_id             BIGSERIAL,
     customer_id         TEXT        NOT NULL,
-    sales_amount        BIGINT      NOT NULL,
+    sales_amount        NUMERIC(18, 2) NOT NULL,
     sales_category      TEXT,
     batch_id            TEXT        NOT NULL,
     source_filename     TEXT,
@@ -102,3 +102,29 @@ CREATE TABLE IF NOT EXISTS audit.load_errors (
     source_file     TEXT,
     CONSTRAINT load_errors_pkey PRIMARY KEY (error_id)
 );
+
+-- ---------------------------------------------------------------------------
+-- Upgrade: databases created when sales were whole numbers
+-- ---------------------------------------------------------------------------
+-- CREATE TABLE IF NOT EXISTS leaves existing columns alone, so widen them here.
+-- Amounts of 10^16 or more would fail the change rather than be altered, and the check makes re-runs a no-op.
+DO $$
+DECLARE
+    target RECORD;
+BEGIN
+    FOR target IN
+        SELECT table_schema, table_name, column_name
+        FROM information_schema.columns
+        WHERE (table_schema, table_name, column_name) IN (
+            ('staging', 'customers', 'sales'),
+            ('analytics', 'customers', 'sales'),
+            ('analytics', 'sales', 'sales_amount')
+        )
+        AND data_type = 'bigint'
+    LOOP
+        EXECUTE format(
+            'ALTER TABLE %I.%I ALTER COLUMN %I TYPE NUMERIC(18, 2)',
+            target.table_schema, target.table_name, target.column_name
+        );
+    END LOOP;
+END $$;

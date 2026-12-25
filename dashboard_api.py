@@ -93,8 +93,28 @@ def create_upload(event: dict[str, Any], s3_client: Any) -> dict[str, Any]:
     )
 
 
+def _curation_status(s3_client: Any, bucket: str, batch_id: str) -> str:
+    if not os.environ.get("GLUE_JOB_NAME"):
+        return "NOT_CONFIGURED"
+
+    for prefix in ("batches", "skipped"):
+        try:
+            marker = s3_client.get_object(Bucket=bucket, Key=f"serving/{prefix}/{batch_id}.json")
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") not in {"NoSuchKey", "404"}:
+                raise
+            continue
+        with marker["Body"] as body:
+            manifest = json.load(body)
+        if prefix == "batches":
+            return "READY"
+        return "QUARANTINED" if manifest.get("status") == "QUARANTINED" else "EMPTY"
+    return "WAITING"
+
+
 def get_status(event: dict[str, Any], s3_client: Any) -> dict[str, Any]:
-    key = str((event.get("queryStringParameters") or {}).get("key", ""))
+    params = event.get("queryStringParameters") or {}
+    key = str(params.get("key", ""))
     if not key.startswith(_user_prefix(event)):
         return _response(403, {"message": "Upload is not owned by this user"})
 
@@ -111,6 +131,9 @@ def get_status(event: dict[str, Any], s3_client: Any) -> dict[str, Any]:
         if exc.response.get("Error", {}).get("Code") in {"NoSuchKey", "404"}:
             return _response(200, {"status": "PROCESSING", "key": key})
         raise
+
+    if params.get("stage") == "curation":
+        return _response(200, {"curation": _curation_status(s3_client, metadata_bucket, manifest["phase1_batch_id"])})
 
     links = {}
     for name, bucket_field, key_field in (

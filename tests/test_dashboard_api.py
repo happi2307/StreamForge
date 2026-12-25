@@ -4,8 +4,10 @@ import io
 import json
 
 from botocore.exceptions import ClientError
+import pytest
 
 import dashboard_api
+import portal_api
 
 
 class FakeS3:
@@ -90,3 +92,76 @@ def test_status_rejects_another_users_key() -> None:
     )
 
     assert response["statusCode"] == 403
+
+
+@pytest.mark.parametrize(
+    ("marker", "expected"),
+    [
+        (None, "WAITING"),
+        (("batches", {"records_written": 2}), "READY"),
+        (("skipped", {"status": "QUARANTINED"}), "QUARANTINED"),
+        (("skipped", {"status": "EMPTY"}), "EMPTY"),
+    ],
+)
+def test_curation_uses_only_the_owned_upload_manifest(monkeypatch, marker, expected) -> None:
+    monkeypatch.setenv("METADATA_BUCKET", "metadata")
+    monkeypatch.setenv("METADATA_PREFIX", "metadata")
+    monkeypatch.setenv("GLUE_JOB_NAME", "transform")
+    objects = {
+        "metadata/uploads/user-123/input.csv.json": {"phase1_batch_id": "batch-1"},
+        "serving/batches/unrelated-batch.json": {"records_written": 30},
+    }
+    if marker:
+        prefix, value = marker
+        objects[f"serving/{prefix}/batch-1.json"] = value
+
+    class BatchS3(FakeS3):
+        def get_object(self, *, Bucket, Key):
+            assert Bucket == "metadata"
+            if Key not in objects:
+                raise ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+            return {"Body": io.BytesIO(json.dumps(objects[Key]).encode())}
+
+    client = BatchS3()
+    event = _event(key="uploads/user-123/input.csv")
+    event["queryStringParameters"]["stage"] = "curation"
+    response = dashboard_api.get_status(event, client)
+    assert json.loads(response["body"]) == {"curation": expected}
+    assert client.presigned == []
+
+    event["queryStringParameters"]["key"] = "uploads/other-user/input.csv"
+    assert dashboard_api.get_status(event, client)["statusCode"] == 403
+
+
+@pytest.mark.parametrize("configured", [False, True])
+def test_pipeline_only_lists_warehouse_when_configured(monkeypatch, configured) -> None:
+    monkeypatch.setattr(portal_api, "_manifests", lambda _s3: [])
+    monkeypatch.setenv("AURORA_CLUSTER_ARN", "cluster")
+    monkeypatch.setenv("AURORA_SECRET_ARN", "secret" if configured else "")
+
+    components = portal_api.pipeline({}, None)["components"]
+    assert any(component["service"] == "Amazon RDS" for component in components) == configured
+    if not configured:
+        assert portal_api.warehouse({}, None)["state"] == "NOT_CONFIGURED"
+
+
+def test_warehouse_wake_up_is_not_cached_as_a_failure(monkeypatch) -> None:
+    monkeypatch.setenv("AURORA_CLUSTER_ARN", "cluster")
+    monkeypatch.setenv("AURORA_SECRET_ARN", "secret")
+    monkeypatch.setattr(portal_api, "_CACHE", {})
+
+    class DataApi:
+        calls = 0
+
+        def execute_statement(self, **_kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                raise ClientError({"Error": {"Code": "DatabaseResumingException"}}, "ExecuteStatement")
+            return {"formattedRecords": "[]"}
+
+    client = DataApi()
+    monkeypatch.setattr(portal_api, "_client", lambda _: client)
+    assert portal_api.warehouse({}, None)["state"] == "RESUMING"
+    assert portal_api.warehouse({}, None)["state"] == "READY"
+    assert portal_api.warehouse({}, None)["state"] == "READY"
+    assert client.calls == 3

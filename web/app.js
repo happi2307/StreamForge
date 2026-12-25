@@ -1,13 +1,16 @@
 const config = window.STREAMFORGE_CONFIG;
 const login = document.querySelector('#login');
+const signInPanel = document.querySelector('#sign-in-panel');
+const sessionState = document.querySelector('#session-state');
 const app = document.querySelector('#app');
 const fileInput = document.querySelector('#file');
+const dropzone = document.querySelector('#dropzone');
 const selectedFile = document.querySelector('#selected-file');
 const uploadButton = document.querySelector('#upload');
+const retryStatus = document.querySelector('#retry-status');
 const statusRegion = document.querySelector('#status-region');
 const message = document.querySelector('#message');
 const result = document.querySelector('#result');
-const resultTitle = document.querySelector('#result-title');
 const resultBatch = document.querySelector('#result-batch');
 const totalRecords = document.querySelector('#total-records');
 const validRecords = document.querySelector('#valid-records');
@@ -23,6 +26,10 @@ const SESSION_EXPIRED = 'Your session expired. Please sign in again.';
 // cannot expire mid-flight.
 const TOKEN_SKEW_MS = 30_000;
 const POLL_TIMEOUT_MS = 5 * 60_000;
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+let selected = null;
+let pendingKey = null;
+let busy = false;
 
 function token() {
   const raw = sessionStorage.getItem('id_token');
@@ -40,8 +47,12 @@ function token() {
 function signOut(reason) {
   sessionStorage.removeItem('id_token');
   login.hidden = false;
+  signInPanel.hidden = false;
   app.hidden = true;
   result.hidden = true;
+  retryStatus.hidden = true;
+  sessionState.textContent = 'Signed out';
+  sessionState.className = 'session-state';
   if (reason) setStatus(reason, 'error');
 }
 
@@ -62,11 +73,11 @@ async function createPkcePair() {
   return { verifier, challenge: base64UrlEncode(new Uint8Array(digest)) };
 }
 
-function setStatus(text, state = 'processing') {
+function setStatus(text, state = 'processing', stage = null) {
   message.textContent = text;
   statusRegion.hidden = false;
   statusRegion.className = `status-region is-${state}`;
-  window.dispatchEvent(new CustomEvent('streamforge:status', { detail: { text, state } }));
+  window.dispatchEvent(new CustomEvent('streamforge:status', { detail: { text, state, stage } }));
 }
 
 function formatTimestamp(timestamp) {
@@ -74,9 +85,8 @@ function formatTimestamp(timestamp) {
   return `Processed ${new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(timestamp))}`;
 }
 
-function renderResult(status) {
+function renderResult(status, key) {
   result.hidden = false;
-  resultTitle.textContent = 'Batch complete';
   resultBatch.textContent = `Batch ${status.batch_id}`;
   totalRecords.textContent = status.total_records ?? '—';
   validRecords.textContent = status.valid_records ?? '—';
@@ -89,7 +99,7 @@ function renderResult(status) {
   downloadRejected.hidden = !downloads.rejected;
   if (downloads.clean) downloadClean.href = downloads.clean;
   if (downloads.rejected) downloadRejected.href = downloads.rejected;
-  window.dispatchEvent(new CustomEvent('streamforge:result', { detail: status }));
+  window.dispatchEvent(new CustomEvent('streamforge:result', { detail: { ...status, key } }));
 }
 
 async function exchangeCode() {
@@ -132,11 +142,39 @@ login.onclick = async () => {
   }
 };
 
-fileInput.onchange = () => {
-  const file = fileInput.files[0];
+function setBusy(value) {
+  busy = value;
+  fileInput.disabled = busy;
+  uploadButton.disabled = busy || !selected;
+}
+
+function selectFiles(files) {
+  if (busy) return;
+  const file = files[0];
+  const problem = files.length > 1 ? 'Choose one CSV at a time.'
+    : file && !/\.csv$/i.test(file.name) ? 'Choose a .csv file.'
+    : file && (file.size === 0 || file.size > MAX_FILE_BYTES) ? 'Choose a nonempty CSV up to 10 MB.'
+    : '';
+  selected = file && !problem ? file : null;
   selectedFile.hidden = !file;
-  selectedFile.textContent = file ? `${file.name} · ${(file.size / 1024).toFixed(1)} KB` : '';
-  uploadButton.disabled = !file;
+  selectedFile.className = problem ? 'selected-file is-invalid' : 'selected-file';
+  selectedFile.textContent = problem || (file ? `${file.name} · ${(file.size / 1024).toFixed(1)} KB` : '');
+  setBusy(false);
+}
+
+fileInput.onchange = () => selectFiles(fileInput.files);
+dropzone.ondragover = (event) => {
+  event.preventDefault();
+  if (!busy) dropzone.classList.add('is-dragging');
+};
+dropzone.ondragleave = () => dropzone.classList.remove('is-dragging');
+dropzone.ondrop = (event) => {
+  event.preventDefault();
+  dropzone.classList.remove('is-dragging');
+  if (!busy && event.dataTransfer?.files.length) {
+    fileInput.value = '';
+    selectFiles(event.dataTransfer.files);
+  }
 };
 
 async function api(path, options = {}) {
@@ -168,52 +206,68 @@ async function uploadToS3(uploadUrl, file) {
   throw new Error(`S3 upload failed (${response.status})${detail ? ` — ${detail}` : ''}`);
 }
 
-uploadButton.onclick = async () => {
-  const file = fileInput.files[0];
-  if (!file) return;
-  uploadButton.disabled = true;
-  result.hidden = true;
+async function checkValidation(key) {
+  setBusy(true);
+  retryStatus.hidden = true;
+  setStatus('Validating rows and preparing downloads…', 'processing', 'validation');
+  const deadline = Date.now() + POLL_TIMEOUT_MS;
 
   try {
-    setStatus('Requesting a secure upload URL…');
-    const upload = await api('/uploads', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ filename: file.name, size: file.size }) });
-    setStatus('Uploading encrypted file…');
-    await uploadToS3(upload.upload_url, file);
-    setStatus('Validating rows and preparing outputs…');
-
-    const deadline = Date.now() + POLL_TIMEOUT_MS;
-    const poll = async () => {
-      try {
-        const status = await api(`/status?key=${encodeURIComponent(upload.key)}`);
-        if (status.status === 'PROCESSING') {
-          if (Date.now() > deadline) {
-            setStatus('Still processing after 5 minutes. Your file was uploaded — check back shortly.', 'error');
-            uploadButton.disabled = false;
-            return;
-          }
-          setStatus('Validating rows and preparing outputs…');
-          setTimeout(poll, 3000);
-          return;
-        }
-        renderResult(status);
-        setStatus('Processing complete. Your outputs are ready.', 'complete');
-        uploadButton.disabled = false;
-      } catch (error) {
-        setStatus(error instanceof Error ? error.message : 'Status check failed', 'error');
-        uploadButton.disabled = false;
+    do {
+      const status = await api(`/status?key=${encodeURIComponent(key)}`);
+      if (status.status === 'COMPLETE') {
+        pendingKey = null;
+        setStatus('Validation complete. Your CSV outputs are ready.', 'complete', 'validation');
+        renderResult(status, key);
+        return;
       }
-    };
-    poll();
+      if (status.status !== 'PROCESSING') throw new Error('The server returned an unexpected batch status.');
+      await new Promise((resolve) => setTimeout(resolve, 3_000));
+    } while (Date.now() < deadline);
+    setStatus('The file is uploaded, but validation is taking longer than expected. Check this batch again without uploading it twice.', 'paused', 'validation');
   } catch (error) {
-    setStatus(error instanceof Error ? error.message : 'Upload failed', 'error');
-    uploadButton.disabled = false;
+    setStatus(error instanceof Error ? error.message : 'Could not check the batch status.', 'error', 'validation');
+  } finally {
+    retryStatus.hidden = !pendingKey || !token();
+    setBusy(false);
+  }
+}
+
+retryStatus.onclick = () => {
+  if (!busy && pendingKey) return checkValidation(pendingKey);
+};
+
+uploadButton.onclick = async () => {
+  if (busy || !selected) return;
+  const file = selected;
+  pendingKey = null;
+  retryStatus.hidden = true;
+  result.hidden = true;
+  setBusy(true);
+
+  try {
+    setStatus('Requesting a secure upload link…', 'processing', 'upload');
+    const upload = await api('/uploads', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ filename: file.name, size: file.size }) });
+    setStatus('Uploading your CSV…', 'processing', 'upload');
+    await uploadToS3(upload.upload_url, file);
+    pendingKey = upload.key;
+    fileInput.value = '';
+    selected = null;
+    selectedFile.hidden = true;
+    await checkValidation(upload.key);
+  } catch (error) {
+    setStatus(error instanceof Error ? error.message : 'Upload failed', 'error', 'upload');
+    setBusy(false);
   }
 };
 
 exchangeCode().then(() => {
   if (token()) {
     login.hidden = true;
+    signInPanel.hidden = true;
     app.hidden = false;
+    sessionState.textContent = 'Signed in';
+    sessionState.className = 'session-state is-signed-in';
     // Portal pages rendered a signed-out state before the token arrived;
     // this tells the router to rebuild them.
     window.dispatchEvent(new CustomEvent('streamforge:signedin'));

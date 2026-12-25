@@ -182,3 +182,36 @@ test('formatMoney renders two decimal places', () => {
   assert.strictEqual(formatMoney(7), '$7.00');
   assert.strictEqual(formatMoney(0.004), '$0.00');
 });
+
+test('warehouse resumes automatically without caching a waking response', async () => {
+  globalThis.window = { STREAMFORGE_CONFIG: {} };
+  const { loadWarehouse } = await import('./pages/warehouse.js');
+  const replies = [
+    { deployed: false, reason: 'Aurora is waking (DatabaseResumingException).' },
+    { deployed: false, state: 'RESUMING' },
+    { deployed: true, state: 'READY', tables: [] },
+  ];
+  let notices = 0;
+  const delays = [];
+  const data = await loadWarehouse(
+    () => { notices += 1; },
+    async (path) => { assert.equal(path, '/api/warehouse'); return replies.shift(); },
+    async (ms) => { delays.push(ms); },
+  );
+  assert.equal(data.state, 'READY');
+  assert.equal(notices, 1);
+  assert.deepEqual(delays, [3000, 3000]);
+});
+
+test('warehouse stops retrying when Aurora does not wake in time', async () => {
+  globalThis.window = { STREAMFORGE_CONFIG: {} };
+  const { loadWarehouse } = await import('./pages/warehouse.js');
+  let requests = 0;
+  const data = await loadWarehouse(
+    () => {},
+    async () => { requests += 1; return { state: 'RESUMING' }; },
+    async () => {},
+  );
+  assert.equal(data.state, 'RESUMING');
+  assert.equal(requests, 16);
+});

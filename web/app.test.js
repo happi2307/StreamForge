@@ -143,3 +143,43 @@ test('announces status changes on window for the timeline', () => {
   assert.strictEqual(events[0].detail.text, 'Validating rows…');
   assert.strictEqual(events[0].detail.state, 'processing');
 });
+
+test('file selection rejects invalid files without enabling Upload', () => {
+  const { context, elements } = loadApp(jwt(3600));
+  for (const files of [
+    [{ name: 'test.txt', size: 1024 }],
+    [{ name: 'empty.csv', size: 0 }],
+    [{ name: 'large.csv', size: 11 * 1024 * 1024 }],
+    [{ name: 'one.csv', size: 12 }, { name: 'two.csv', size: 12 }],
+  ]) {
+    context.selectFiles(files);
+    assert.equal(elements.get('#upload').disabled, true);
+    assert.match(elements.get('#selected-file').className, /is-invalid/);
+  }
+  context.selectFiles([{ name: 'customers.CSV', size: 35 }]);
+  assert.equal(elements.get('#upload').disabled, false);
+});
+
+test('a status error can be retried without a second upload', async () => {
+  const { context, elements, events } = loadApp(jwt(3600));
+  const calls = [];
+  const response = (body, code = 200) => ({
+    ok: code < 400, status: code, json: async () => body,
+  });
+  context.fetch = async (url, options) => {
+    calls.push([url, options.method]);
+    if (url === '/uploads') return response({ key: 'uploads/test/file.csv', upload_url: 'https://example.test/upload' });
+    if (options.method === 'PUT') return response({});
+    if (calls.length === 3) return response({ message: 'Temporarily unavailable' }, 503);
+    return response({ status: 'COMPLETE', batch_id: 'batch-1', valid_records: 2, downloads: { clean: 'https://example.test/clean' } });
+  };
+  context.selectFiles([{ name: 'customers.csv', size: 35 }]);
+  await elements.get('#upload').onclick();
+  assert.equal(elements.get('#retry-status').hidden, false);
+  assert.equal(elements.get('#file').disabled, false);
+  await elements.get('#retry-status').onclick();
+  assert.deepEqual(calls.map(([, method]) => method), ['POST', 'PUT', undefined, undefined]);
+  assert.equal(elements.get('#retry-status').hidden, true);
+  assert.equal(elements.get('#download-clean').hidden, false);
+  assert.equal(events.find((event) => event.type === 'streamforge:result').detail.key, 'uploads/test/file.csv');
+});

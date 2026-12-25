@@ -7,12 +7,13 @@
 
 import { el, pageHeader, panel } from '../ui.js';
 import { flowDiagram, zoomable } from '../flow.js';
+import { warehouseEnabled } from '../api.js';
 
 const DIAGRAMS = [
   {
     id: 'platform',
     title: 'Overall platform',
-    blurb: 'Ingestion through to serving. Every hop is event-driven; nothing polls.',
+    blurb: 'AWS events drive ingestion and curation. The browser polls for the current batch’s progress.',
     layers: [
       { nodes: [{ id: 'upload', label: 'CSV upload', sub: 'Browser → presigned PUT', tone: 'accent' }] },
       { nodes: [{ id: 'raw', label: 'S3 raw', sub: 'SSE-KMS, versioned' }] },
@@ -22,7 +23,7 @@ const DIAGRAMS = [
         nodes: [
           { id: 'clean', label: 'S3 clean', sub: 'Valid rows', tone: 'ok' },
           { id: 'rejected', label: 'S3 rejected', sub: 'Failed rows', tone: 'bad' },
-          { id: 'metadata', label: 'S3 metadata', sub: 'Lineage manifest' },
+          { id: 'metadata', label: 'S3 metadata', sub: 'Manifest triggers Glue' },
         ],
       },
       { nodes: [{ id: 'glue', label: 'Glue ETL', sub: 'Business transforms' }] },
@@ -35,7 +36,7 @@ const DIAGRAMS = [
       {
         nodes: [
           { id: 'athena', label: 'Athena', sub: 'Glue Data Catalog' },
-          { id: 'aurora', label: 'Aurora PostgreSQL', sub: 'Serverless v2 serving layer' },
+          ...(warehouseEnabled ? [{ id: 'aurora', label: 'Aurora PostgreSQL', sub: 'Serverless v2 serving layer' }] : []),
         ],
       },
       { nodes: [{ id: 'portal', label: 'This portal', sub: 'CloudFront → API Gateway → Lambda', tone: 'accent' }] },
@@ -68,11 +69,11 @@ const DIAGRAMS = [
   {
     id: 'serving',
     title: 'Serving layer',
-    blurb: 'Aurora sits in a private VPC with no NAT and no internet gateway; AWS APIs are reached over endpoints.',
+    blurb: 'Aurora stays private. The loader connects through the IAM-authorized RDS Data API without a NAT gateway.',
     layers: [
-      { nodes: [{ id: 's-curated', label: 'S3 curated', sub: 'Parquet written by Glue' }] },
-      { nodes: [{ id: 's-eb', label: 'EventBridge', sub: 'Curated-object rule' }] },
-      { nodes: [{ id: 's-loader', label: 'Loader Lambda', sub: 'In-VPC, idempotent MERGE' }] },
+      { nodes: [{ id: 's-curated', label: 'Serving manifest', sub: 'Lists the batch’s curated Parquet' }] },
+      { nodes: [{ id: 's-eb', label: 'EventBridge', sub: 'Serving manifest created' }] },
+      { nodes: [{ id: 's-loader', label: 'Loader Lambda', sub: 'Data API, idempotent load' }] },
       {
         nodes: [
           { id: 's-secrets', label: 'Secrets Manager', sub: 'Rotating master password' },
@@ -143,10 +144,11 @@ const DIAGRAMS = [
 export function render(target) {
   target.append(pageHeader(
     'Architecture',
-    'How StreamForge fits together, from the browser upload through to the serving layer. Use the zoom controls to inspect any diagram.',
+    'How StreamForge fits together, from browser upload to analytics. Use the zoom controls to inspect any diagram.',
   ));
 
   for (const diagram of DIAGRAMS) {
+    if (diagram.id === 'serving' && !warehouseEnabled) continue;
     target.append(panel(diagram.title, [
       el('p', { class: 'panel-blurb', text: diagram.blurb }),
       zoomable(flowDiagram({ layers: diagram.layers })),

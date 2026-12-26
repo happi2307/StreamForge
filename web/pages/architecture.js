@@ -5,7 +5,7 @@
  * docs/diagrams/. Static by design -- nothing here calls AWS.
  */
 
-import { el, pageHeader, panel } from '../ui.js';
+import { el, clear, pageHeader, panel } from '../ui.js';
 import { flowDiagram, zoomable } from '../flow.js';
 import { warehouseEnabled } from '../api.js';
 
@@ -144,14 +144,27 @@ const DIAGRAMS = [
 export function render(target) {
   target.append(pageHeader(
     'Architecture',
-    'How StreamForge fits together, from browser upload to analytics. Use the zoom controls to inspect any diagram.',
+    'How StreamForge fits together, from browser upload to analytics. Pick a view, then zoom in to inspect it.',
   ));
 
-  for (const diagram of DIAGRAMS) {
-    if (diagram.id === 'serving' && !warehouseEnabled) continue;
-    target.append(panel(diagram.title, [
+  const diagrams = DIAGRAMS.filter((diagram) => diagram.id !== 'serving' || warehouseEnabled);
+  const view = el('div', { 'aria-live': 'polite' });
+  const buttons = diagrams.map((diagram) => el('button', {
+    class: 'chip', type: 'button', text: diagram.title, onclick: () => show(diagram),
+  }));
+
+  function show(diagram) {
+    buttons.forEach((button, index) => {
+      const active = diagrams[index] === diagram;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-pressed', String(active));
+    });
+    clear(view).append(panel(diagram.title, [
       el('p', { class: 'panel-blurb', text: diagram.blurb }),
       zoomable(flowDiagram({ layers: diagram.layers })),
     ]));
   }
+
+  target.append(el('div', { class: 'chip-row', role: 'group', 'aria-label': 'Diagrams' }, buttons), view);
+  show(diagrams[0]);
 }

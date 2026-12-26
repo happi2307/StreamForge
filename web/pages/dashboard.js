@@ -1,7 +1,8 @@
 /** Executive dashboard: platform totals drawn from the Phase 1 manifests. */
 
 import { cachedApi } from '../api.js';
-import { pageHeader, cardGrid, statCard, panel, stateBlock, el, formatBytes, formatNumber, formatDate } from '../ui.js';
+import { pageHeader, panel, stateBlock, el, formatBytes, formatNumber, formatDate } from '../ui.js';
+import { rowStream } from '../stream.js';
 import { stackedBarChart, barChart, VALID_COLOR, REJECTED_COLOR } from '../charts.js';
 
 export async function render(target) {
@@ -9,17 +10,29 @@ export async function render(target) {
 
   target.append(el('div', { class: 'page-intro' }, [
     pageHeader('Dashboard', 'Track volume, validation quality and storage for the files you uploaded.'),
-    el('a', { class: 'button button-primary', href: '#/upload', text: 'New upload →' }),
+    el('a', { class: 'button button-primary', href: '#/upload', text: 'New upload' }),
   ]));
 
-  const overview = cardGrid([
-    statCard('Files processed', formatNumber(data.files_processed), 'Completed validation batches'),
-    statCard('Rows processed', formatNumber(data.records_processed), 'Valid and rejected'),
-    statCard('Validation pass rate', data.success_rate === null ? '—' : `${data.success_rate}%`, 'Share of rows accepted'),
-    statCard('Rejected rows', formatNumber(data.failed_records), 'Separated for review'),
-  ]);
-  overview.classList.add('dashboard-kpis');
-  target.append(overview);
+  const rows = data.records_processed || 0;
+  const rejected = data.failed_records || 0;
+  const stream = rowStream({
+    id: 'dashboard',
+    empty: rows === 0,
+    rejectedShare: rows ? rejected / rows : 0,
+    ready: data.curated_objects > 0,
+    stages: [
+      { label: 'Rows uploaded', value: formatNumber(rows), detail: `Files processed: ${formatNumber(data.files_processed)}` },
+      {
+        label: 'Rows accepted',
+        value: formatNumber(rows - rejected),
+        detail: data.success_rate === null ? 'No rows checked yet' : `${data.success_rate}% passed validation`,
+      },
+      { label: 'Files ready', value: formatNumber(data.curated_objects), detail: 'Parquet, for Athena' },
+    ],
+    rejected: rejected ? `${formatNumber(rejected)} rejected, saved with reasons` : null,
+  });
+  stream.classList.add('dashboard-stream');
+  target.append(stream);
 
   const daily = (data.daily || []).map((d) => ({
     label: d.date.slice(5),
@@ -42,6 +55,7 @@ export async function render(target) {
     data: (data.storage_by_zone || []).map((z) => ({ label: z.zone, value: z.bytes })),
     format: formatBytes,
   });
+  storage?.classList.add('zone-chart');
 
   target.append(el('div', { class: 'dashboard-activity' }, [
     panel('Validation activity', [

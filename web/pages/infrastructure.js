@@ -5,7 +5,7 @@
  * them. Kept in sync with terraform/modules/ by hand; nothing here calls AWS.
  */
 
-import { el, pageHeader, panel, badge } from '../ui.js';
+import { el, pageHeader, panel } from '../ui.js';
 import { warehouseEnabled } from '../api.js';
 
 const SERVICES = [
@@ -98,9 +98,10 @@ export function render(target) {
     'Every platform service, what it is for, and the Terraform module that creates it. All of it is provisioned as code; nothing here was clicked together in the console.',
   ));
 
+  const grid = el('div', { class: 'service-grid' });
   for (const service of SERVICES) {
     if (service.requiresWarehouse && !warehouseEnabled) continue;
-    target.append(panel(service.name, [
+    grid.append(panel(service.name, [
       el('dl', { class: 'detail-list' }, [
         el('dt', { text: 'Purpose' }), el('dd', { text: service.purpose }),
         el('dt', { text: 'Resources' }), el('dd', { text: service.resources }),
@@ -108,6 +109,7 @@ export function render(target) {
         el('dt', { text: 'Security' }), el('dd', { text: service.security }),
         el('dt', { text: 'Terraform module' }), el('dd', {}, el('code', { class: 'inline-code', text: service.module })),
       ]),
-    ], badge('IaC', 'ok')));
+    ]));
   }
+  target.append(grid);
 }

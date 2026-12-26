@@ -31,6 +31,17 @@ export function clear(node) {
   return node;
 }
 
+/** A symbol from icons.svg. */
+export function icon(name) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const node = document.createElementNS(NS, 'svg');
+  const use = document.createElementNS(NS, 'use');
+  node.setAttribute('class', 'icon');
+  use.setAttribute('href', `icons.svg#${name}`);
+  node.append(use);
+  return node;
+}
+
 /** Page heading with an optional subtitle. */
 export function pageHeader(title, subtitle) {
   return el('header', { class: 'page-header' }, [
@@ -68,15 +79,10 @@ export function panel(title, children, actions) {
  * kind: 'loading' | 'empty' | 'error' | 'signed-out' | 'not-deployed'
  */
 export function stateBlock(kind, message, action) {
-  const icons = {
-    loading: '◌',
-    empty: '∅',
-    error: '!',
-    'signed-out': '🔒',
-    'not-deployed': '◻',
-  };
+  // Loading has no icon: its box is drawn as a spinner.
+  const icons = { empty: 'file', error: 'info', 'signed-out': 'lock', 'not-deployed': 'server' };
   return el('div', { class: `state-block is-${kind}`, role: kind === 'error' ? 'alert' : null }, [
-    el('span', { class: 'state-icon', 'aria-hidden': 'true', text: icons[kind] || '·' }),
+    el('span', { class: 'state-icon', 'aria-hidden': 'true' }, icons[kind] ? icon(icons[kind]) : null),
     el('p', { class: 'state-message', text: message }),
     action || null,
   ]);

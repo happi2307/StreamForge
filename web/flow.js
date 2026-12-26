@@ -13,12 +13,12 @@ import { el } from './ui.js';
  * layers: [{ label?, nodes: [{ id, label, sub?, tone? }] }]
  * onSelect: optional (node) => void, which makes nodes focusable buttons.
  */
-export function flowDiagram({ layers, onSelect, orientation = 'vertical' }) {
-  const canvas = el('div', { class: `flow flow-${orientation}` });
+export function flowDiagram({ layers, onSelect }) {
+  const canvas = el('div', { class: 'flow' });
 
   layers.forEach((layer, index) => {
     if (index > 0) {
-      canvas.append(el('div', { class: 'flow-arrow', 'aria-hidden': 'true', text: '↓' }));
+      canvas.append(el('div', { class: 'flow-arrow', 'aria-hidden': 'true' }));
     }
 
     const row = el('div', { class: 'flow-layer' },

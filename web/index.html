@@ -3,9 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0a1020" />
+    <meta name="theme-color" content="#0d1424" />
     <title>StreamForge | Data Operations</title>
     <link rel="icon" href="streamforge.svg" type="image/svg+xml" />
+    <link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="portal.css" />
   </head>
@@ -14,7 +15,7 @@
       <aside class="sidebar" id="sidebar">
         <a class="brand" href="#/upload" aria-label="StreamForge home">
           <img class="brand-mark" src="streamforge.svg" alt="" width="34" height="34" />
-          <span>StreamForge<small>DATA OPERATIONS</small></span>
+          <span>StreamForge</span>
         </a>
 
         <nav class="nav" id="nav" aria-label="Platform sections">
@@ -52,13 +53,12 @@
           <button id="nav-toggle" class="nav-toggle" type="button" aria-controls="sidebar" aria-expanded="false">
             <svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#menu"/></svg><span class="visually-hidden">Toggle navigation</span>
           </button>
-          <p class="page-title"><span class="breadcrumb">Workspace <span aria-hidden="true">/</span></span> <span id="page-title">Upload</span></p>
+          <p class="page-title"><span id="page-title">Upload</span></p>
           <span id="session-state" class="session-state">Signed out</span>
           <button class="button button-ghost quick-trigger" type="button" popovertarget="quick-actions" aria-label="Quick actions">
             <svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#bolt"/></svg><span>Quick actions</span><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#chevron"/></svg>
           </button>
-          <nav id="quick-actions" class="flyout quick-menu" popover aria-labelledby="quick-actions-title">
-            <p id="quick-actions-title" class="eyebrow">QUICK ACTIONS</p>
+          <nav id="quick-actions" class="flyout quick-menu" popover aria-label="Quick actions">
             <a href="#/upload" autofocus><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#upload"/></svg><span>Start an upload</span></a>
             <a href="#/pipeline"><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#pipeline"/></svg><span>View pipeline activity</span></a>
             <a href="#/warehouse" data-requires-warehouse hidden><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#database"/></svg><span>Open Warehouse</span></a>
@@ -69,16 +69,15 @@
         <main id="view">
           <section class="page" id="page-upload" aria-labelledby="upload-title">
             <header class="hero">
-              <div>
-                <p class="eyebrow">INGESTION WORKSPACE</p>
-                <h1 id="upload-title">Data intake</h1>
-                <p class="hero-copy">Upload a customer CSV, review the results, and track when the batch is ready to query.</p>
-              </div>
-              <ol class="hero-flow" aria-label="Pipeline overview">
-                <li><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#file"/></svg><span>Ingest</span><small>S3</small></li>
-                <li><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#check"/></svg><span>Validate</span><small>Lambda</small></li>
-                <li><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#layers"/></svg><span>Curate</span><small>Glue</small></li>
+              <h1 id="upload-title">Turn a messy CSV into data you can query</h1>
+              <p class="hero-copy">Upload customer orders. StreamForge checks every row, sets the bad ones aside with a reason, and builds query-ready files from the rest.</p>
+              <ol class="stream-stages" aria-label="Pipeline overview">
+                <li><span class="stream-label">Uploaded</span><span class="stream-detail">Amazon S3</span></li>
+                <li><span class="stream-label">Checked</span><span class="stream-detail">AWS Lambda</span></li>
+                <li><span class="stream-label">Ready to query</span><span class="stream-detail">Glue and Athena</span></li>
               </ol>
+              <div id="hero-stream"></div>
+              <p class="stream-rejected">Rejected rows, saved with reasons</p>
             </header>
 
             <div class="upload-workspace">
@@ -86,7 +85,6 @@
                 <section class="console-card" aria-labelledby="console-title">
                   <div class="console-heading">
                     <div>
-                      <p class="eyebrow">NEW BATCH</p>
                       <h2 id="console-title">Upload a customer CSV</h2>
                     </div>
                     <a class="button button-ghost sample-link" href="sample-customers.csv" download><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#download"/></svg> Sample CSV</a>
@@ -94,7 +92,7 @@
 
                   <div id="sign-in-panel" class="sign-in-panel">
                     <div class="sign-in-copy"><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#lock"/></svg><p>Sign in to upload data and access your batch’s downloads.</p></div>
-                    <button id="login" class="button button-primary" type="button">Sign in to continue <span aria-hidden="true">→</span></button>
+                    <button id="login" class="button button-primary" type="button">Sign in to continue</button>
                   </div>
                   <section id="app" hidden>
                     <div class="upload-grid">
@@ -109,7 +107,7 @@
                       </label>
                       <div class="upload-action">
                         <p><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#lock"/></svg> Encrypted at rest</p>
-                        <button id="upload" class="button button-primary" type="button" disabled>Upload and process <span aria-hidden="true">→</span></button>
+                        <button id="upload" class="button button-primary" type="button" disabled>Upload and process</button>
                       </div>
                     </div>
                   </section>
@@ -134,7 +132,6 @@
                   <section id="result" class="result-card" hidden aria-live="polite">
                     <div class="result-heading">
                       <div>
-                        <p class="eyebrow">VALIDATION RESULT</p>
                         <h2>Validation complete</h2>
                       </div>
                       <span id="result-batch" class="batch-id"></span>
@@ -162,19 +159,18 @@
                         <p>Download links expire after 15 minutes.</p>
                       </div>
                       <div class="download-actions">
-                        <a id="download-clean" class="button button-secondary" target="_blank" rel="noopener" hidden>Download clean data <span aria-hidden="true">↓</span></a>
-                        <a id="download-rejected" class="button button-ghost" target="_blank" rel="noopener" hidden>Download rejected rows <span aria-hidden="true">↓</span></a>
+                        <a id="download-clean" class="button button-secondary" target="_blank" rel="noopener" hidden>Download clean data</a>
+                        <a id="download-rejected" class="button button-ghost" target="_blank" rel="noopener" hidden>Download rejected rows</a>
                       </div>
                     </div>
                     <div id="curation-panel" class="curation-panel" hidden>
                       <div><h3>Analytics curation</h3><p id="curation-message" role="status"></p></div>
-                      <a id="curation-link" class="button button-ghost" href="#/pipeline">View pipeline <span aria-hidden="true">→</span></a>
+                      <a id="curation-link" class="button button-ghost" href="#/pipeline">View pipeline</a>
                     </div>
                   </section>
                 </section>
               </div>
               <aside class="upload-guide" aria-labelledby="guide-title">
-                <div class="guide-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#code"/></svg></div>
                 <h2 id="guide-title">CSV requirements</h2>
                 <p>Include these four columns in your header row.</p>
                 <ul class="schema-list">
@@ -187,7 +183,7 @@
                 <button class="button button-ghost guide-trigger" type="button" popovertarget="csv-guide"><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#info"/></svg> Open CSV guide</button>
                 <aside id="csv-guide" class="flyout guide-flyout" popover aria-labelledby="csv-guide-title">
                   <header class="flyout-heading">
-                    <div><p class="eyebrow">UPLOAD HELP</p><h2 id="csv-guide-title">CSV format guide</h2></div>
+                    <div><h2 id="csv-guide-title">CSV format guide</h2></div>
                     <button class="button button-ghost icon-button" type="button" popovertarget="csv-guide" popovertargetaction="hide" aria-label="Close CSV guide" autofocus><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#close"/></svg></button>
                   </header>
                   <p class="flyout-copy">Start with the four required headers. Each file can be up to 10 MB.</p>

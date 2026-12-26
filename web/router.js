@@ -10,6 +10,7 @@
 import { SessionError, warehouseEnabled } from './api.js';
 import { stateBlock, clear, el } from './ui.js';
 import { initTimeline } from './timeline.js';
+import { streamArt } from './stream.js';
 
 const ROUTES = {
   dashboard: { title: 'Dashboard', load: () => import('./pages/dashboard.js') },
@@ -139,5 +140,6 @@ window.addEventListener('hashchange', navigate);
 for (const link of document.querySelectorAll('[data-requires-warehouse]')) {
   link.hidden = !warehouseEnabled;
 }
+document.querySelector('#hero-stream').append(streamArt({ id: 'hero', rejectedShare: 0.1 }));
 initTimeline();
 navigate();

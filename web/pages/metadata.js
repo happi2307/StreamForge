@@ -76,12 +76,12 @@ export async function render(target) {
   function pager(data) {
     const last = data.offset + data.items.length;
     const prev = el('button', {
-      class: 'button button-ghost', type: 'button', text: '← Previous',
+      class: 'button button-ghost', type: 'button', text: 'Previous',
       disabled: data.offset === 0,
       onclick: () => { state.offset = Math.max(0, state.offset - PAGE_SIZE); load(); },
     });
     const next = el('button', {
-      class: 'button button-ghost', type: 'button', text: 'Next →',
+      class: 'button button-ghost', type: 'button', text: 'Next',
       disabled: last >= data.total,
       onclick: () => { state.offset += PAGE_SIZE; load(); },
     });

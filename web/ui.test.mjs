@@ -10,6 +10,7 @@ import test from 'node:test';
 import assert from 'node:assert';
 
 import { el, clear, table, formatBytes, formatNumber, formatMoney, formatMoneyCompact, formatDate } from './ui.js';
+import { rejectedStrands } from './stream.js';
 
 /* -- Minimal DOM ---------------------------------------------------------- */
 
@@ -81,6 +82,7 @@ class StubText extends StubNode {
 globalThis.Node = StubNode;
 globalThis.document = {
   createElement: (tag) => new StubNode(tag),
+  createElementNS: (_ns, tag) => new StubNode(tag),
   createTextNode: (text) => new StubText(text),
 };
 
@@ -222,4 +224,11 @@ test('warehouse stops retrying when Aurora does not wake in time', async () => {
   );
   assert.equal(data.state, 'RESUMING');
   assert.equal(requests, 16);
+});
+
+test('any rejection drops at least one strand from the row stream', () => {
+  assert.strictEqual(rejectedStrands(0), 0);
+  assert.strictEqual(rejectedStrands(0.0001), 1);
+  assert.strictEqual(rejectedStrands(0.25), 10);
+  assert.strictEqual(rejectedStrands(1), 40);
 });

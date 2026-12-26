@@ -40,7 +40,7 @@ export function initTimeline() {
     panel.dataset.state = state;
     const ready = state === 'done';
     link.href = ready ? '#/analytics' : '#/pipeline';
-    link.textContent = ready ? 'Open analytics →' : 'View pipeline →';
+    link.textContent = ready ? 'Open analytics' : 'View pipeline';
   }
 
   window.addEventListener('streamforge:status', ({ detail: { stage, state } }) => {

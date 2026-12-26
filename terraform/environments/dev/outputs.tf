@@ -118,6 +118,11 @@ output "github_actions_deployment_role_arn" {
   value       = module.github_actions_oidc.deployment_role_arn
 }
 
+output "github_actions_drift_role_arn" {
+  description = "Set this value as the AWS_DRIFT_ROLE repository variable in GitHub."
+  value       = module.github_actions_oidc.drift_role_arn
+}
+
 output "github_actions_oidc_provider_arn" {
   description = "GitHub Actions OIDC provider ARN for the development AWS account."
   value       = module.github_actions_oidc.oidc_provider_arn

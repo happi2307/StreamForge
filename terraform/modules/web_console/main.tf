@@ -185,6 +185,7 @@ resource "aws_lambda_function" "api" {
         CURATED_TABLE           = var.curated_table
         GLUE_JOB_NAME           = var.glue_job_name
         PROCESSOR_FUNCTION_NAME = var.processor_function_name
+        EVENT_RULE_NAME         = var.event_rule_name
         DASHBOARD_FUNCTION_NAME = var.lambda_function_name
         AURORA_CLUSTER_ARN      = var.aurora_cluster_arn
         AURORA_SECRET_ARN       = var.aurora_secret_arn

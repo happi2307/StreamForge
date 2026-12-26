@@ -3,8 +3,7 @@
 import { cachedApi } from '../api.js';
 import { pageHeader, cardGrid, statCard, panel, table, badge, el, formatNumber, formatDate } from '../ui.js';
 
-const TONE = { healthy: 'ok', idle: 'idle', 'not-deployed': 'warn', failing: 'bad' };
-const LABEL = { healthy: 'healthy', idle: 'idle', 'not-deployed': 'not deployed', failing: 'failing' };
+const TONE = { healthy: 'ok', running: 'ok', idle: 'idle', unknown: 'warn', failing: 'bad' };
 
 export async function render(target) {
   const data = await cachedApi('/api/pipeline');
@@ -26,7 +25,7 @@ export async function render(target) {
       el('article', { class: 'component' }, [
         el('div', { class: 'component-head' }, [
           el('strong', { text: c.name }),
-          badge(LABEL[c.status] || c.status, TONE[c.status] || 'idle'),
+          badge(c.status, TONE[c.status] || 'idle'),
         ]),
         el('p', { class: 'component-role', text: c.role }),
         el('p', { class: 'component-detail' }, [

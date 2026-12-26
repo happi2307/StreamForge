@@ -10,8 +10,10 @@ permissions:
   id-token: write
 
 jobs:
+  # No protected environment here: approval requests on a schedule expire
+  # unanswered. The role can only read, and only code on main can assume it.
   dev-drift:
-    environment: dev
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     env:
       TF_VAR_owner: ${{ vars.TF_VAR_OWNER }}
@@ -24,6 +26,16 @@ jobs:
       run:
         working-directory: terraform/environments/dev
     steps:
+      - name: Check configuration
+        working-directory: .
+        env:
+          DRIFT_ROLE: ${{ vars.AWS_DRIFT_ROLE }}
+          STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+        run: |
+          if [ -z "$DRIFT_ROLE" ] || [ -z "$STATE_BUCKET" ]; then
+            echo "::error title=Drift check not set up::Add the repository variables listed in docs/github-environments.md."
+            exit 1
+          fi
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -36,7 +48,16 @@ jobs:
           terraform_version: 1.14.8
       - uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ vars.AWS_ROLE_TO_ASSUME }}
+          role-to-assume: ${{ vars.AWS_DRIFT_ROLE }}
           aws-region: ${{ vars.AWS_REGION }}
       - run: terraform init -reconfigure -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" -backend-config="key=${{ vars.TF_STATE_KEY }}" -backend-config="region=${{ vars.AWS_REGION }}" -backend-config="dynamodb_table=${{ vars.TF_LOCK_TABLE }}" -backend-config="encrypt=true"
-      - run: terraform plan -refresh-only -input=false -lock-timeout=5m -detailed-exitcode
+      - name: Compare AWS with the recorded state
+        run: |
+          code=0
+          # The role cannot write the lock, and a refresh-only plan saves nothing.
+          terraform plan -refresh-only -input=false -lock=false -detailed-exitcode || code=$?
+          case "$code" in
+            0) echo "No drift." >> "$GITHUB_STEP_SUMMARY" ;;
+            2) echo "::error title=Drift found::AWS no longer matches the recorded state. See the plan above." ; exit 1 ;;
+            *) echo "::error title=Drift check could not run::Terraform failed before it could compare anything." ; exit 1 ;;
+          esac

@@ -41,7 +41,36 @@ literal confirmation value `deploy-prod`.
 
 `terraform-drift.yml` packages the same Lambda archives, then runs a
 `terraform plan -refresh-only`. This detects remote state drift without
-reporting runner-specific static-asset paths as configuration changes.
+reporting runner-specific static-asset paths as configuration changes. The run
+fails with "Drift found" when AWS differs from the state, and with "Drift check
+could not run" for any other error.
+
+## Setting up the drift check
+
+The drift check does not use the `dev` environment, because a scheduled run that
+waits for a reviewer expires. It has its own role, which can read configuration
+but not customer files, and which only code on `main` can assume.
+
+1. From a machine with administrator credentials, run `terraform apply` once in
+   `terraform/environments/dev`. The deployment role cannot create roles or
+   change its own permissions, so "Deploy dev" cannot do this step.
+2. Copy the `dev` variables to the repository level, where a job without an
+   environment can read them, and add the new role:
+
+   ```bash
+   repo=happi2307/StreamForge
+   for name in AWS_REGION TF_STATE_BUCKET TF_STATE_KEY TF_LOCK_TABLE \
+     TF_VAR_OWNER TF_VAR_COST_CENTER TF_VAR_KMS_ALIAS_NAME \
+     TF_VAR_KMS_DESCRIPTION TF_VAR_BUCKET_NAME_OVERRIDES \
+     TF_VAR_OPERATIONS_ALERT_EMAIL; do
+     gh variable set "$name" --repo "$repo" \
+       --body "$(gh variable get "$name" --repo "$repo" --env dev)"
+   done
+   gh variable set AWS_DRIFT_ROLE --repo "$repo" --body \
+     "$(terraform -chdir=terraform/environments/dev output -raw github_actions_drift_role_arn)"
+   ```
+
+3. Run "Terraform drift detection" once from the Actions tab.
 
 ## Promotion flow
 

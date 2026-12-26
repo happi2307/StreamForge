@@ -158,7 +158,8 @@ data "aws_iam_policy_document" "keys_and_iam" {
     ]
     resources = concat(
       local.worker_role_arns,
-      [local.deployment_role_arn],
+      [local.deployment_role_arn, local.drift_role_arn],
+      ["arn:${data.aws_partition.current.partition}:iam::aws:policy/ReadOnlyAccess"],
       ["arn:${data.aws_partition.current.partition}:iam::aws:policy/service-role/AWSGlueServiceRole"],
       ["arn:${data.aws_partition.current.partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"],
       ["arn:${data.aws_partition.current.partition}:iam::aws:policy/AWSXRayDaemonWriteAccess"],
@@ -276,7 +277,7 @@ data "aws_iam_policy_document" "runtime_and_observability" {
   statement {
     sid       = "ReadLogGroupConfiguration"
     effect    = "Allow"
-    actions   = ["logs:DescribeLogGroups"]
+    actions   = ["logs:DescribeLogGroups", "logs:DescribeMetricFilters"]
     resources = ["*"]
   }
 
@@ -461,12 +462,15 @@ data "aws_iam_policy_document" "vpc_and_database" {
     actions = [
       "ec2:DescribeAvailabilityZones",
       "ec2:DescribeFlowLogs",
+      "ec2:DescribeNetworkAcls",
+      "ec2:DescribeNetworkInterfaces",
       "ec2:DescribePrefixLists",
       "ec2:DescribeRouteTables",
       "ec2:DescribeSecurityGroupRules",
       "ec2:DescribeSecurityGroups",
       "ec2:DescribeSubnets",
       "ec2:DescribeTags",
+      "ec2:DescribeVpcAttribute",
       "ec2:DescribeVpcEndpointServices",
       "ec2:DescribeVpcEndpoints",
       "ec2:DescribeVpcs",

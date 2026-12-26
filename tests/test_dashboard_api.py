@@ -3,6 +3,8 @@ from __future__ import annotations
 import io
 import json
 
+import boto3
+from botocore.config import Config
 from botocore.exceptions import ClientError
 import pytest
 
@@ -45,6 +47,22 @@ def test_create_upload_returns_user_scoped_presigned_put(monkeypatch) -> None:
     assert response["statusCode"] == 201
     assert payload["key"].startswith("uploads/user-123/")
     assert client.presigned[0]["operation"] == "put_object"
+    # A real URL, because the limit only holds if the length is in the signature.
+    signer = boto3.client(
+        "s3", region_name="us-east-1", aws_access_key_id="x", aws_secret_access_key="x",
+        config=Config(signature_version="s3v4"),
+    )
+    params = client.presigned[0]["Params"]
+    assert params["ContentLength"] == 12
+    assert "content-length" in signer.generate_presigned_url("put_object", Params=params)
+
+
+@pytest.mark.parametrize("size", [0, -1, dashboard_api.MAX_UPLOAD_BYTES + 1])
+def test_create_upload_refuses_sizes_outside_the_limit(size) -> None:
+    client = FakeS3()
+    with pytest.raises(ValueError, match="Upload size"):
+        dashboard_api.create_upload(_event(body={"filename": "a.csv", "size": size}), client)
+    assert client.presigned == []
 
 
 def test_status_returns_processing_when_manifest_is_not_written(monkeypatch) -> None:
@@ -138,7 +156,7 @@ def test_curation_uses_only_the_owned_upload_manifest(monkeypatch, marker, expec
 
 @pytest.mark.parametrize("configured", [False, True])
 def test_pipeline_only_lists_warehouse_when_configured(monkeypatch, configured) -> None:
-    monkeypatch.setattr(portal_api, "_manifests", lambda _s3: [])
+    monkeypatch.setattr(portal_api, "_manifests", lambda _event, _s3: [])
     monkeypatch.setenv("AURORA_CLUSTER_ARN", "cluster")
     monkeypatch.setenv("AURORA_SECRET_ARN", "secret" if configured else "")
 

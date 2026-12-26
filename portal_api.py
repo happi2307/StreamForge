@@ -6,12 +6,17 @@ delegates here for every `GET /api/*` route and wraps the returned payload.
 
 Every handler returns a plain dict and raises ValueError for bad input; HTTP
 shaping is dashboard_api's job.
+
+Batches, objects and customer figures are limited to the signed-in user's own
+uploads. Component health, Glue runs, alarms and the warehouse schema describe
+the platform and are the same for everyone.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
@@ -29,6 +34,9 @@ _CACHE: dict[str, tuple[float, Any]] = {}
 # memory or the API Gateway timeout.
 MAX_MANIFESTS = 500
 MAX_LIST_KEYS = 1000
+# Curated objects are laid out by date, so finding one user's means scanning
+# everyone's. This bounds that scan.
+MAX_SCANNED_KEYS = 20_000
 ATHENA_TIMEOUT_SECONDS = 12
 
 # Lake zone name -> environment variable holding its bucket name.
@@ -62,6 +70,9 @@ def _cached(key: str, producer: Callable[[], Any], ttl: int = CACHE_TTL_SECONDS)
     now = time.time()
     if hit and now < hit[0]:
         return hit[1]
+    # Entries are per user, so drop stale ones instead of keeping them for good.
+    for stale in [k for k, (expires, _) in _CACHE.items() if expires <= now]:
+        del _CACHE[stale]
     value = producer()
     _CACHE[key] = (now + ttl, value)
     return value
@@ -77,16 +88,36 @@ def _iso(value: Any) -> str | None:
     return value
 
 
+def user_prefix(event: dict[str, Any]) -> str:
+    """The S3 prefix that holds everything the signed-in user uploaded."""
+    try:
+        claims = event["requestContext"]["authorizer"]["jwt"]["claims"]
+    except KeyError as exc:
+        raise ValueError("Authenticated user claims are required") from exc
+    subject = str(claims.get("sub", "")).strip()
+    if not subject:
+        raise ValueError("Authenticated user subject is required")
+    return f"uploads/{subject}/"
+
+
 # ---------------------------------------------------------------------------
 # Shared readers
 # ---------------------------------------------------------------------------
 
-def _list_objects(s3: Any, bucket: str, prefix: str = "") -> list[dict[str, Any]]:
-    """Every object under a prefix, capped at MAX_LIST_KEYS."""
+def _list_objects(
+    s3: Any, bucket: str, prefix: str = "", keep: Callable[[str], bool] = lambda _key: True
+) -> list[dict[str, Any]]:
+    """The objects under a prefix that *keep* accepts, capped at MAX_LIST_KEYS."""
     objects: list[dict[str, Any]] = []
+    scanned = 0
     paginator = s3.get_paginator("list_objects_v2")
     for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
         for item in page.get("Contents", []):
+            scanned += 1
+            if scanned > MAX_SCANNED_KEYS:
+                return objects
+            if not keep(item["Key"]):
+                continue
             objects.append(
                 {
                     "key": item["Key"],
@@ -100,8 +131,9 @@ def _list_objects(s3: Any, bucket: str, prefix: str = "") -> list[dict[str, Any]
     return objects
 
 
-def _manifests(s3: Any) -> list[dict[str, Any]]:
-    """Every Phase 1 lineage manifest, newest first."""
+def _manifests(event: dict[str, Any], s3: Any) -> list[dict[str, Any]]:
+    """The signed-in user's Phase 1 lineage manifests, newest first."""
+    owner = user_prefix(event)
 
     def load() -> list[dict[str, Any]]:
         bucket = _env("METADATA_BUCKET")
@@ -110,7 +142,7 @@ def _manifests(s3: Any) -> list[dict[str, Any]]:
             return []
 
         records: list[dict[str, Any]] = []
-        for item in _list_objects(s3, bucket, f"{prefix}/"):
+        for item in _list_objects(s3, bucket, f"{prefix}/{owner}"):
             if not item["key"].endswith(".json") or len(records) >= MAX_MANIFESTS:
                 continue
             try:
@@ -125,11 +157,34 @@ def _manifests(s3: Any) -> list[dict[str, Any]]:
         records.sort(key=lambda m: str(m.get("phase1_processed_timestamp", "")), reverse=True)
         return records
 
-    return _cached("manifests", load)
+    return _cached(f"manifests:{owner}", load)
+
+
+def _batch_ids(event: dict[str, Any], s3: Any) -> set[str]:
+    return {str(m["phase1_batch_id"]) for m in _manifests(event, s3) if m.get("phase1_batch_id")}
+
+
+def _user_objects(event: dict[str, Any], s3: Any, zone: str, bucket: str) -> list[dict[str, Any]]:
+    """The signed-in user's objects in one zone."""
+    owner = user_prefix(event)
+    if zone in {"curated", "quarantine"}:
+        # Glue writes these by date, under a batch-<id> folder.
+        batches = _batch_ids(event, s3)
+        if not batches:
+            return []
+
+        def owned(key: str) -> bool:
+            return any(part.startswith("batch-") and part[6:] in batches for part in key.split("/"))
+
+        return _list_objects(s3, bucket, keep=owned)
+    if zone == "metadata":
+        return _list_objects(s3, bucket, f"{_env('METADATA_PREFIX', 'metadata').strip('/')}/{owner}")
+    return _list_objects(s3, bucket, owner)
 
 
 def _zone_buckets() -> dict[str, str]:
-    return {zone: _env(var) for zone, var in ZONES if _env(var)}
+    """Configured zones, except Athena results, whose files have no owner."""
+    return {zone: _env(var) for zone, var in ZONES if _env(var) and zone != "athena_results"}
 
 
 # ---------------------------------------------------------------------------
@@ -155,7 +210,7 @@ def _bucket_lifecycle(s3: Any, bucket: str) -> str:
 
 
 def storage(event: dict[str, Any], s3: Any) -> dict[str, Any]:
-    """Per-zone totals, or a folder listing when `zone` is supplied."""
+    """The user's totals per zone, or their objects in one when `zone` is supplied."""
     params = event.get("queryStringParameters") or {}
     buckets = _zone_buckets()
     zone = str(params.get("zone", "")).strip()
@@ -163,20 +218,24 @@ def storage(event: dict[str, Any], s3: Any) -> dict[str, Any]:
     if zone:
         if zone not in buckets:
             raise ValueError(f"Unknown zone: {zone}")
-        prefix = str(params.get("prefix", ""))
-        objects = _list_objects(s3, buckets[zone], prefix)
+        objects = _user_objects(event, s3, zone, buckets[zone])
         return {
             "zone": zone,
             "bucket": buckets[zone],
-            "prefix": prefix,
             "objects": sorted(objects, key=lambda o: o["last_modified"] or "", reverse=True)[:200],
             "truncated": len(objects) >= MAX_LIST_KEYS,
         }
 
-    def load() -> dict[str, Any]:
+    return {"zones": _zones(event, s3)}
+
+
+def _zones(event: dict[str, Any], s3: Any) -> list[dict[str, Any]]:
+    """The signed-in user's totals for every zone."""
+
+    def load() -> list[dict[str, Any]]:
         zones = []
-        for name, bucket in buckets.items():
-            objects = _list_objects(s3, bucket)
+        for name, bucket in _zone_buckets().items():
+            objects = _user_objects(event, s3, name, bucket)
             latest = max((o["last_modified"] or "" for o in objects), default=None)
             zones.append(
                 {
@@ -191,9 +250,9 @@ def storage(event: dict[str, Any], s3: Any) -> dict[str, Any]:
                     "partitioned": any("=" in o["key"] for o in objects),
                 }
             )
-        return {"zones": zones}
+        return zones
 
-    return _cached("storage", load)
+    return _cached(f"storage:{user_prefix(event)}", load)
 
 
 # ---------------------------------------------------------------------------
@@ -201,8 +260,8 @@ def storage(event: dict[str, Any], s3: Any) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 def dashboard(event: dict[str, Any], s3: Any) -> dict[str, Any]:
-    manifests = _manifests(s3)
-    zones = storage({}, s3)["zones"]
+    manifests = _manifests(event, s3)
+    zones = _zones(event, s3)
     by_zone = {z["zone"]: z for z in zones}
 
     total = sum(int(m.get("total_records", 0) or 0) for m in manifests)
@@ -254,7 +313,7 @@ def metadata(event: dict[str, Any], s3: Any) -> dict[str, Any]:
         raise ValueError("limit and offset must be integers") from exc
 
     rows = []
-    for manifest in _manifests(s3):
+    for manifest in _manifests(event, s3):
         invalid = int(manifest.get("invalid_records", 0) or 0)
         row = {
             "batch_id": manifest.get("phase1_batch_id"),
@@ -288,12 +347,12 @@ def lineage(event: dict[str, Any], s3: Any) -> dict[str, Any]:
     params = event.get("queryStringParameters") or {}
     batch_id = str(params.get("batch_id", "")).strip()
 
-    manifests = _manifests(s3)
+    manifests = _manifests(event, s3)
     selected = next((m for m in manifests if m.get("phase1_batch_id") == batch_id), None) if batch_id else None
     if selected is None and manifests:
         selected = manifests[0]
 
-    zones = {z["zone"]: z for z in storage({}, s3)["zones"]}
+    zones = {z["zone"]: z for z in _zones(event, s3)}
     totals = {
         "total": sum(int(m.get("total_records", 0) or 0) for m in manifests),
         "valid": sum(int(m.get("valid_records", 0) or 0) for m in manifests),
@@ -486,7 +545,7 @@ def metrics(event: dict[str, Any], _s3: Any) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 def pipeline(event: dict[str, Any], s3: Any) -> dict[str, Any]:
-    manifests = _manifests(s3)
+    manifests = _manifests(event, s3)
     total = sum(int(m.get("total_records", 0) or 0) for m in manifests)
     valid = sum(int(m.get("valid_records", 0) or 0) for m in manifests)
 
@@ -558,12 +617,12 @@ def pipeline(event: dict[str, Any], s3: Any) -> dict[str, Any]:
 
 ANALYTICS_QUERIES = {
     "summary": "SELECT COUNT(*) AS records, COUNT(DISTINCT customer_id) AS customers, "
-               "SUM(sales) AS revenue, AVG(sales) AS average_order FROM {table}",
+               "SUM(sales) AS revenue, AVG(sales) AS average_order FROM {table} WHERE {owned}",
     "by_category": "SELECT sales_category, COUNT(*) AS records, SUM(sales) AS revenue "
-                   "FROM {table} GROUP BY sales_category ORDER BY revenue DESC",
+                   "FROM {table} WHERE {owned} GROUP BY sales_category ORDER BY revenue DESC",
     "by_day": "SELECT year, month, day, COUNT(*) AS records, SUM(sales) AS revenue "
-              "FROM {table} GROUP BY year, month, day ORDER BY year, month, day",
-    "top_customers": "SELECT customer_id, name, SUM(sales) AS revenue FROM {table} "
+              "FROM {table} WHERE {owned} GROUP BY year, month, day ORDER BY year, month, day",
+    "top_customers": "SELECT customer_id, name, SUM(sales) AS revenue FROM {table} WHERE {owned} "
                      "GROUP BY customer_id, name ORDER BY revenue DESC LIMIT 10",
 }
 
@@ -607,20 +666,25 @@ def _run_athena(query: str) -> list[dict[str, Any]]:
     return records
 
 
-def analytics(event: dict[str, Any], _s3: Any) -> dict[str, Any]:
+def analytics(event: dict[str, Any], s3: Any) -> dict[str, Any]:
     table = _env("CURATED_TABLE", "customers_curated")
+    # These go into SQL text, so accept nothing but the UUIDs the validator writes.
+    batches = sorted(b for b in _batch_ids(event, s3) if re.fullmatch(r"[0-9a-f-]{36}", b))
+    if not batches:
+        return {"table": table, "sections": {}, "errors": {}}
+    owned = "phase1_batch_id IN ({})".format(", ".join(f"'{b}'" for b in batches))
 
     def load() -> dict[str, Any]:
         results: dict[str, Any] = {"table": table, "sections": {}, "errors": {}}
         for name, template in ANALYTICS_QUERIES.items():
             try:
-                results["sections"][name] = _run_athena(template.format(table=f'"{table}"'))
+                results["sections"][name] = _run_athena(template.format(table=f'"{table}"', owned=owned))
             except (RuntimeError, ClientError) as exc:
                 # One failing query should not blank the whole dashboard.
                 results["errors"][name] = str(exc)
         return results
 
-    return _cached("analytics", load, ttl=300)
+    return _cached(f"analytics:{user_prefix(event)}", load, ttl=300)
 
 
 # ---------------------------------------------------------------------------
@@ -689,7 +753,7 @@ def warehouse(event: dict[str, Any], _s3: Any) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 def etl(event: dict[str, Any], s3: Any) -> dict[str, Any]:
-    """Recent pipeline-wide Glue runs, not attributable to one upload."""
+    """Recent pipeline-wide Glue runs, plus the user's own curated output."""
     job_name = _env("GLUE_JOB_NAME")
     result: dict[str, Any] = {"job_name": job_name, "state": "UNKNOWN", "runs": []}
 
@@ -707,7 +771,6 @@ def etl(event: dict[str, Any], s3: Any) -> dict[str, Any]:
                 "completed": _iso(run.get("CompletedOn")),
                 "seconds": run.get("ExecutionTime"),
                 "trigger": run.get("TriggerName"),
-                "error": run.get("ErrorMessage"),
             }
             for run in runs
         ]
@@ -717,7 +780,7 @@ def etl(event: dict[str, Any], s3: Any) -> dict[str, Any]:
     for zone in ("curated", "quarantine"):
         if zone not in buckets:
             continue
-        objects = _list_objects(s3, buckets[zone])
+        objects = _user_objects(event, s3, zone, buckets[zone])
         result[zone] = {
             "object_count": len(objects),
             "latest": max((o["last_modified"] or "" for o in objects), default=None) or None,

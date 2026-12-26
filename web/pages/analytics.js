@@ -20,12 +20,14 @@ export async function render(target) {
 
   target.append(pageHeader(
     'Analytics',
-    `Business aggregates computed by Athena over the curated Parquet dataset (${data.table}). Partition pruning keeps each query to a few kilobytes scanned.`,
+    `Business aggregates of your uploads, computed by Athena over the curated Parquet dataset (${data.table}). Partition pruning keeps each query to a few kilobytes scanned.`,
   ));
 
-  if (Object.keys(errors).length === Object.keys(errors).length && !Object.keys(sections).length) {
-    target.append(stateBlock('error',
-      Object.values(errors)[0] || 'Athena is unavailable in this environment.'));
+  if (!Object.keys(sections).length) {
+    const [error] = Object.values(errors);
+    target.append(error
+      ? stateBlock('error', error)
+      : stateBlock('empty', 'No curated data yet. Upload a CSV to see its figures here.'));
     return;
   }
 

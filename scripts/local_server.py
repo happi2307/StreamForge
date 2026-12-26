@@ -158,6 +158,8 @@ def _client_error(code: str, operation: str):
 def configure_portal_env() -> None:
     """Point portal_api at the local buckets."""
     os.environ.setdefault("METADATA_PREFIX", "metadata")
+    # One local user, whose files sit at the top of each folder.
+    portal_api.user_prefix = lambda _event: ""
     for zone, variable in portal_api.ZONES:
         os.environ.setdefault(variable, zone.replace("_", "-"))
 

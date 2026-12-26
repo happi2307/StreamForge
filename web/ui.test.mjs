@@ -9,7 +9,7 @@
 import test from 'node:test';
 import assert from 'node:assert';
 
-import { el, clear, table, formatBytes, formatNumber, formatMoney, formatDate } from './ui.js';
+import { el, clear, table, formatBytes, formatNumber, formatMoney, formatMoneyCompact, formatDate } from './ui.js';
 
 /* -- Minimal DOM ---------------------------------------------------------- */
 
@@ -178,9 +178,17 @@ test('formatters handle null without throwing', () => {
   assert.strictEqual(formatDate('not-a-date'), '—');
 });
 
+test('formatMoneyCompact fits a chart axis', () => {
+  assert.strictEqual(formatMoneyCompact(0), '$0');
+  assert.strictEqual(formatMoneyCompact(75000), '$75K');
+  assert.strictEqual(formatMoneyCompact(1500000), '$1.5M');
+});
+
 test('formatMoney renders two decimal places', () => {
   assert.strictEqual(formatMoney(7), '$7.00');
   assert.strictEqual(formatMoney(0.004), '$0.00');
+  assert.strictEqual(formatMoney(2426697.83), '$2,426,697.83');
+  assert.strictEqual(formatMoney(-420), '-$420.00');
 });
 
 test('warehouse resumes automatically without caching a waking response', async () => {

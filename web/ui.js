@@ -141,5 +141,12 @@ export function formatDate(value) {
 
 export function formatMoney(value) {
   if (value === null || value === undefined) return '—';
-  return `$${Number(value).toFixed(2)}`;
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(value);
+}
+
+/** Short amounts for chart axes, where "$1,500,000.00" would not fit. */
+export function formatMoneyCompact(value) {
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency', currency: 'USD', notation: 'compact', minimumFractionDigits: 0, maximumFractionDigits: 1,
+  }).format(value);
 }

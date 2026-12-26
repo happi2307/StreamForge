@@ -89,7 +89,7 @@ function figureWrap(title, chart, extras = []) {
 
 /* -- Bar chart: single-series magnitude ----------------------------------- */
 
-export function barChart({ title, data, format = (v) => String(v), height = 210 }) {
+export function barChart({ title, data, format = (v) => String(v), axisFormat = format, height = 210 }) {
   if (!data || data.length === 0) return null;
 
   const width = 620;
@@ -111,7 +111,7 @@ export function barChart({ title, data, format = (v) => String(v), height = 210 
     root.append(svg('line', { x1: pad.left, x2: width - pad.right, y1: y, y2: y, stroke: GRID, 'stroke-width': 1 }));
     root.append(svg('text', {
       x: pad.left - 8, y: y + 4, fill: INK_MUTED, 'font-size': 10, 'text-anchor': 'end',
-    }, document.createTextNode(format(Math.round(max - (max * i) / 4)))));
+    }, document.createTextNode(axisFormat(Math.round(max - (max * i) / 4)))));
   }
 
   const figure = figureWrap(title, root, [
@@ -145,7 +145,7 @@ export function barChart({ title, data, format = (v) => String(v), height = 210 
 
 /* -- Stacked bars: valid vs rejected over time ---------------------------- */
 
-export function stackedBarChart({ title, data, series, format = (v) => String(v), height = 230 }) {
+export function stackedBarChart({ title, data, series, format = (v) => String(v), axisFormat = format, height = 230 }) {
   if (!data || data.length === 0) return null;
 
   const width = 620;
@@ -167,7 +167,7 @@ export function stackedBarChart({ title, data, series, format = (v) => String(v)
     root.append(svg('line', { x1: pad.left, x2: width - pad.right, y1: y, y2: y, stroke: GRID, 'stroke-width': 1 }));
     root.append(svg('text', {
       x: pad.left - 8, y: y + 4, fill: INK_MUTED, 'font-size': 10, 'text-anchor': 'end',
-    }, document.createTextNode(format(Math.round(max - (max * i) / 4)))));
+    }, document.createTextNode(axisFormat(Math.round(max - (max * i) / 4)))));
   }
 
   const figure = figureWrap(title, root, [
@@ -210,7 +210,7 @@ export function stackedBarChart({ title, data, series, format = (v) => String(v)
 
 /* -- Line chart: change over time ----------------------------------------- */
 
-export function lineChart({ title, series, labels, format = (v) => String(v), height = 230 }) {
+export function lineChart({ title, series, labels, format = (v) => String(v), axisFormat = format, height = 230 }) {
   const usable = (series || []).filter((s) => s.values && s.values.length);
   if (usable.length === 0) return null;
 
@@ -233,7 +233,7 @@ export function lineChart({ title, series, labels, format = (v) => String(v), he
     root.append(svg('line', { x1: pad.left, x2: width - pad.right, y1: y, y2: y, stroke: GRID, 'stroke-width': 1 }));
     root.append(svg('text', {
       x: pad.left - 8, y: y + 4, fill: INK_MUTED, 'font-size': 10, 'text-anchor': 'end',
-    }, document.createTextNode(format(Math.round(max - (max * i) / 4)))));
+    }, document.createTextNode(axisFormat(Math.round(max - (max * i) / 4)))));
   }
 
   usable.forEach((s, index) => {

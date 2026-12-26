@@ -22,6 +22,16 @@ jobs:
       - run: python -m pip install -r requirements-dev.txt
       - run: python -m pytest
 
+  web:
+    name: Web page tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - run: node --test web/app.test.js web/ui.test.mjs
+
   terraform:
     name: Terraform formatting and validation
     runs-on: ubuntu-24.04

@@ -8,6 +8,7 @@ locals {
   github_oidc_url     = "https://token.actions.githubusercontent.com"
   github_oidc_host    = "token.actions.githubusercontent.com"
   deployment_role_arn = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/${var.role_name}"
+  drift_role_arn      = "${local.deployment_role_arn}-drift"
   worker_role_arns = [
     for role_name in var.worker_role_names :
     "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/${role_name}"

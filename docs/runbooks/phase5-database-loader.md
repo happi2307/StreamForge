@@ -57,9 +57,9 @@ the old network interfaces, then refresh and apply the remaining plan.
 `customers_curated_v3` starts empty. Completed batches keep their markers, so
 Glue will not rewrite them unless told to.
 
-1. Deploy the validator, the Glue job and the loader together. Terraform applies
-   the Aurora column change through the loader's schema bootstrap. It does not
-   update the validator's code, so upload `function.zip` to that Lambda as well.
+1. Deploy with Terraform, which updates the validator, the Glue job and the
+   loader together and applies the Aurora column change through the loader's
+   schema bootstrap. Avoid uploading files while it runs.
 2. Backfill Athena once:
 
    ```bash

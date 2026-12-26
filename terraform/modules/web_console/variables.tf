@@ -51,6 +51,12 @@ variable "glue_job_name" {
   default     = ""
 }
 
+variable "event_rule_name" {
+  description = "EventBridge rule that starts the validator, for the Pipeline page's health check."
+  type        = string
+  default     = ""
+}
+
 variable "processor_function_name" {
   description = "Phase 1 Lambda name, for the Monitoring page's metric queries."
   type        = string

@@ -8,7 +8,9 @@ on:
       - jobs/**
       - database/**
       - web/**
+      - shared/**
       - dashboard_api.py
+      - portal_api.py
       - scripts/package_lambdas.py
       - scripts/bootstrap_schema.py
       - .github/workflows/terraform-plan.yml

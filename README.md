@@ -328,6 +328,7 @@ Full detail and the command to refresh these figures: [docs/cost-estimate.md](do
 ## Testing
 
 ```bash
+python -m pytest
 node --test web/app.test.js web/ui.test.mjs   # no dependencies
 python migration/tests/test_migration.py      # 6 tests
 terraform -chdir=terraform/environments/dev validate

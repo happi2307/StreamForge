@@ -61,6 +61,7 @@ def _install_aws_stubs() -> None:
                 self.response = response or {"Error": {"Code": "LocalStub"}}
 
         exceptions.ClientError = ClientError
+        exceptions.BotoCoreError = type("BotoCoreError", (Exception,), {})
         botocore.exceptions = exceptions
         sys.modules["botocore.exceptions"] = exceptions
 

@@ -178,16 +178,6 @@ resource "aws_lambda_function" "this" {
     aws_iam_role_policy_attachment.xray_write,
     aws_iam_role_policy.data_plane,
   ]
-
-  lifecycle {
-    # Code is deployed by CI; Terraform owns configuration only. Ignoring
-    # filename without source_code_hash makes the provider send an empty
-    # update and fail.
-    ignore_changes = [
-      filename,
-      source_code_hash,
-    ]
-  }
 }
 
 resource "aws_cloudwatch_log_group" "lambda" {

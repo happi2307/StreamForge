@@ -15,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
@@ -28,6 +28,19 @@ EXCLUDED_RUNTIME_DIRECTORIES = {"__pycache__", "test", "tests", "testing"}
 EXCLUDED_RUNTIME_SUFFIXES = {".pyc", ".pyo"}
 
 
+def add_file(archive: ZipFile, source: Path, name: str) -> None:
+    """Add a file without its timestamp or permissions.
+
+    Terraform compares archive hashes, so building the same source twice has to
+    give the same bytes or every plan would show a code change.
+    """
+    member = ZipInfo(name)
+    member.compress_type = ZIP_DEFLATED
+    member.create_system = 3
+    member.external_attr = 0o644 << 16
+    archive.writestr(member, source.read_bytes())
+
+
 def add_tree(archive: ZipFile, source: Path) -> None:
     """Add a directory to an archive with deterministic member ordering."""
     for file_path in sorted(path for path in source.rglob("*") if path.is_file()):
@@ -37,7 +50,11 @@ def add_tree(archive: ZipFile, source: Path) -> None:
             or file_path.suffix in EXCLUDED_RUNTIME_SUFFIXES
         ):
             continue
-        archive.write(file_path, relative_path.as_posix())
+        # Command-line scripts and pip's RECORD name the interpreter that ran the
+        # build. Lambda uses neither.
+        if relative_path.parts[0] == "bin" or file_path.name == "RECORD":
+            continue
+        add_file(archive, file_path, relative_path.as_posix())
 
 
 def copy_shared(staging_directory: Path) -> None:
@@ -158,7 +175,7 @@ def package_dashboard(output_path: Path) -> None:
     """
     with ZipFile(output_path, "w", ZIP_DEFLATED) as archive:
         for filename in DASHBOARD_SOURCE_FILES:
-            archive.write(REPOSITORY_ROOT / filename, filename)
+            add_file(archive, REPOSITORY_ROOT / filename, filename)
 
 
 def main() -> None:

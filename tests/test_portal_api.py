@@ -7,6 +7,7 @@ import json
 from datetime import datetime, timezone
 
 import pytest
+from botocore.exceptions import ClientError, NoRegionError
 
 import portal_api
 
@@ -160,3 +161,94 @@ def test_a_user_whose_id_starts_with_another_id_stays_separate(lake) -> None:
 def test_a_request_without_a_user_is_refused(lake, event) -> None:
     with pytest.raises(ValueError, match="Authenticated user"):
         portal_api.dashboard(event, lake)
+
+
+# -- Component health -------------------------------------------------------
+
+class Aws:
+    """CloudWatch and Glue with chosen readings; a missing reading means no data."""
+
+    def __init__(self, readings=None, glue_state=None, error=None) -> None:
+        self.readings, self.glue_state, self.error = readings or {}, glue_state, error
+
+    def get_metric_data(self, *, MetricDataQueries, **_kwargs):
+        if self.error:
+            raise self.error
+        results = []
+        for query in MetricDataQueries:
+            metric = query["MetricStat"]["Metric"]
+            state = next((d["Value"] for d in metric["Dimensions"] if d["Name"] == "QueryState"), None)
+            values = self.readings.get(state or (metric["Namespace"], metric["MetricName"]), [])
+            results.append({"Id": query["Id"], "Values": values})
+        return {"MetricDataResults": results}
+
+    def get_job_runs(self, **_kwargs):
+        if self.error:
+            raise self.error
+        return {"JobRuns": [{"JobRunState": self.glue_state}] if self.glue_state else []}
+
+
+@pytest.fixture
+def health(monkeypatch, lake):
+    monkeypatch.setenv("PROCESSOR_FUNCTION_NAME", "processor")
+    monkeypatch.setenv("EVENT_RULE_NAME", "uploads")
+    monkeypatch.setenv("GLUE_JOB_NAME", "transform")
+    monkeypatch.setenv("ATHENA_WORKGROUP", "phase3")
+    monkeypatch.setenv("AURORA_CLUSTER_ARN", "arn:aws:rds:us-east-1:1:cluster:serving")
+    monkeypatch.setenv("AURORA_SECRET_ARN", "secret")
+
+    def read(aws: Aws) -> dict[str, tuple[str, str]]:
+        portal_api._CACHE.clear()
+        monkeypatch.setattr(portal_api, "_client", lambda _service: aws)
+        components = portal_api.pipeline(_event(), lake)["components"]
+        return {c["name"]: (c["status"], c["detail"]) for c in components}
+
+    return read
+
+
+def test_components_are_healthy_only_when_they_ran_without_failures(health) -> None:
+    statuses = health(Aws({
+        ("AWS/Lambda", "Invocations"): [2.0, 3.0],
+        ("AWS/Events", "Invocations"): [5.0],
+        "SUCCEEDED": [4.0],
+        ("AWS/RDS", "ServerlessDatabaseCapacity"): [1.0, 0.0],
+    }, glue_state="SUCCEEDED"))
+    assert {status for status, _ in statuses.values()} == {"healthy"}
+    assert statuses["Phase 1 Lambda"][1].startswith("5 runs")
+
+
+def test_failures_are_shown_as_failing(health) -> None:
+    statuses = health(Aws({
+        ("AWS/Lambda", "Invocations"): [5.0],
+        ("AWS/Lambda", "Errors"): [2.0],
+        ("AWS/Events", "FailedInvocations"): [1.0],
+        "SUCCEEDED": [3.0],
+        "FAILED": [1.0],
+    }, glue_state="FAILED"))
+    assert statuses["Phase 1 Lambda"] == ("failing", "2 of 5 runs failed in the last 24 hours")
+    assert statuses["EventBridge"][0] == "failing"
+    assert statuses["Glue ETL"][0] == "failing"
+    assert statuses["Athena"] == ("failing", "1 of 4 queries failed in the last 24 hours")
+
+
+def test_quiet_components_are_idle(health) -> None:
+    assert {status for status, _ in health(Aws()).values()} == {"idle"}
+
+
+def test_a_glue_job_in_progress_is_running(health) -> None:
+    assert health(Aws(glue_state="RUNNING"))["Glue ETL"][0] == "running"
+
+
+@pytest.mark.parametrize("error", [
+    ClientError({"Error": {"Code": "AccessDenied"}}, "GetMetricData"), NoRegionError(),
+])
+def test_unreadable_health_is_unknown_never_healthy(health, error) -> None:
+    assert {status for status, _ in health(Aws(error=error)).values()} == {"unknown"}
+
+
+def test_unconfigured_components_are_unknown(monkeypatch, health) -> None:
+    monkeypatch.delenv("EVENT_RULE_NAME")
+    monkeypatch.delenv("GLUE_JOB_NAME")
+    statuses = health(Aws({("AWS/Lambda", "Invocations"): [1.0]}))
+    assert statuses["EventBridge"][0] == statuses["Glue ETL"][0] == "unknown"
+    assert statuses["Phase 1 Lambda"][0] == "healthy"

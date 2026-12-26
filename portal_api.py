@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterable
 
 import boto3
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 
 
 # Warm containers reuse these, so a page revisit costs no AWS calls.
@@ -544,6 +544,127 @@ def metrics(event: dict[str, Any], _s3: Any) -> dict[str, Any]:
 # GET /api/pipeline
 # ---------------------------------------------------------------------------
 
+HEALTH_WINDOW_HOURS = 24
+# Component -> outcome -> (namespace, metric, dimensions, statistic). A component
+# is judged on what it actually did, so nothing here defaults to healthy.
+HealthMetrics = dict[str, dict[str, tuple[str, str, dict[str, str], str]]]
+
+
+def _health_metrics() -> HealthMetrics:
+    lambda_name = {"FunctionName": _env("PROCESSOR_FUNCTION_NAME")}
+    rule_name = {"RuleName": _env("EVENT_RULE_NAME")}
+    workgroup = {"QueryType": "DML", "WorkGroup": _env("ATHENA_WORKGROUP")}
+    cluster = {"DBClusterIdentifier": _env("AURORA_CLUSTER_ARN").rpartition(":")[2]}
+    metrics: HealthMetrics = {
+        "validator": {
+            "runs": ("AWS/Lambda", "Invocations", lambda_name, "Sum"),
+            "failures": ("AWS/Lambda", "Errors", lambda_name, "Sum"),
+        },
+        "events": {
+            "runs": ("AWS/Events", "Invocations", rule_name, "Sum"),
+            "failures": ("AWS/Events", "FailedInvocations", rule_name, "Sum"),
+        },
+        "athena": {
+            outcome: ("AWS/Athena", "TotalExecutionTime", {"QueryState": state, **workgroup}, "SampleCount")
+            for outcome, state in (("successes", "SUCCEEDED"), ("failures", "FAILED"))
+        },
+        "aurora": {"capacity": ("AWS/RDS", "ServerlessDatabaseCapacity", cluster, "Maximum")},
+    }
+    return {
+        name: outcomes
+        for name, outcomes in metrics.items()
+        if all(all(dimensions.values()) for _, _, dimensions, _ in outcomes.values())
+    }
+
+
+def _health_counts() -> dict[str, dict[str, float]]:
+    """Totals per component over the window, or nothing if CloudWatch is unreadable."""
+
+    def load() -> dict[str, dict[str, float]]:
+        wanted = _health_metrics()
+        idents = {
+            f"m{index}": pair
+            for index, pair in enumerate((name, outcome) for name, m in wanted.items() for outcome in m)
+        }
+        if not idents:
+            return {}
+        end = datetime.now(timezone.utc)
+        counts: dict[str, dict[str, float]] = {name: dict.fromkeys(m, 0.0) for name, m in wanted.items()}
+        queries = []
+        for ident, (name, outcome) in idents.items():
+            namespace, metric, dimensions, stat = wanted[name][outcome]
+            queries.append(_metric_query(ident, namespace, metric, dimensions, stat))
+        response = _client("cloudwatch").get_metric_data(
+            MetricDataQueries=queries,
+            StartTime=end - timedelta(hours=HEALTH_WINDOW_HOURS),
+            EndTime=end,
+            ScanBy="TimestampDescending",
+        )
+        for result in response.get("MetricDataResults", []):
+            name, outcome = idents[result["Id"]]
+            values = result.get("Values", [])
+            # Capacity is a level, so take the latest reading; the rest are counts.
+            counts[name][outcome] = (values[0] if values else 0.0) if outcome == "capacity" else sum(values)
+        return counts
+
+    try:
+        return _cached("health", load, ttl=120)
+    except (ClientError, BotoCoreError, RuntimeError):
+        return {}
+
+
+def _run_health(runs: float, failures: float, noun: str) -> tuple[str, str]:
+    window = f"in the last {HEALTH_WINDOW_HOURS} hours"
+    if failures:
+        return "failing", f"{failures:.0f} of {max(runs, failures):.0f} {noun} failed {window}"
+    if runs:
+        return "healthy", f"{runs:.0f} {noun} {window}, none failed"
+    return "idle", f"No {noun} {window}"
+
+
+def _component_health(name: str, noun: str) -> dict[str, str]:
+    counts = _health_counts().get(name)
+    if counts is None:
+        return {"status": "unknown", "detail": "CloudWatch could not be read"}
+    runs = counts["successes"] + counts["failures"] if "successes" in counts else counts["runs"]
+    status, detail = _run_health(runs, counts["failures"], noun)
+    return {"status": status, "detail": detail}
+
+
+def _glue_health() -> dict[str, str]:
+    job_name = _env("GLUE_JOB_NAME")
+    if not job_name:
+        return {"status": "unknown", "detail": "No Glue job is configured"}
+    try:
+        runs = _cached(
+            "glue-latest",
+            lambda: _client("glue").get_job_runs(JobName=job_name, MaxResults=1).get("JobRuns", []),
+        )
+    except (ClientError, BotoCoreError, RuntimeError):
+        return {"status": "unknown", "detail": "Glue could not be read"}
+    if not runs:
+        return {"status": "idle", "detail": f"{job_name} has never run"}
+    state = str(runs[0].get("JobRunState", "UNKNOWN"))
+    if state in {"FAILED", "ERROR", "TIMEOUT", "EXPIRED"}:
+        status = "failing"
+    elif state == "SUCCEEDED":
+        status = "healthy"
+    elif state in {"STOPPED", "STOPPING"}:
+        status = "idle"
+    else:
+        status = "running"
+    return {"status": status, "detail": f"Latest run of {job_name}: {state.lower()}"}
+
+
+def _aurora_health() -> dict[str, str]:
+    counts = _health_counts().get("aurora")
+    if counts is None:
+        return {"status": "unknown", "detail": "CloudWatch could not be read"}
+    if not counts["capacity"]:
+        return {"status": "idle", "detail": "Paused at zero capacity; resumes on the next query"}
+    return {"status": "healthy", "detail": f"Running at {counts['capacity']:g} capacity units"}
+
+
 def pipeline(event: dict[str, Any], s3: Any) -> dict[str, Any]:
     manifests = _manifests(event, s3)
     total = sum(int(m.get("total_records", 0) or 0) for m in manifests)
@@ -556,29 +677,25 @@ def pipeline(event: dict[str, Any], s3: Any) -> dict[str, Any]:
             "name": "Phase 1 Lambda",
             "service": "AWS Lambda",
             "role": "Validates and splits every uploaded CSV",
-            "status": "healthy" if manifests else "idle",
-            "detail": f"{len(manifests)} batches processed",
+            **_component_health("validator", "runs"),
         },
         {
             "name": "EventBridge",
             "service": "Amazon EventBridge",
             "role": "Routes raw-bucket object events to the validator",
-            "status": "healthy" if manifests else "idle",
-            "detail": "Object Created rule on the raw bucket",
+            **_component_health("events", "deliveries"),
         },
         {
             "name": "Glue ETL",
             "service": "AWS Glue",
             "role": "Business transforms and Parquet conversion",
-            "status": "healthy",
-            "detail": _env("GLUE_JOB_NAME") or "streamforge-transform-customers",
+            **_glue_health(),
         },
         {
             "name": "Athena",
             "service": "Amazon Athena",
             "role": "SQL over the curated dataset",
-            "status": "healthy",
-            "detail": _env("ATHENA_WORKGROUP") or "streamforge-phase3",
+            **_component_health("athena", "queries"),
         },
     ]
     if _env("AURORA_CLUSTER_ARN") and _env("AURORA_SECRET_ARN"):
@@ -586,8 +703,7 @@ def pipeline(event: dict[str, Any], s3: Any) -> dict[str, Any]:
             "name": "Aurora PostgreSQL",
             "service": "Amazon RDS",
             "role": "Relational serving layer, queried read-only by the Warehouse page",
-            "status": "idle",
-            "detail": "Serving database configured; inspect batch audit logs to verify loads",
+            **_aurora_health(),
         })
 
     return {

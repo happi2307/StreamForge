@@ -357,7 +357,7 @@ Workflow files live under `.github/workflows/`:
 | `terraform-plan.yml` | Plan for `dev` on relevant pull requests/manual dispatch; requires OIDC environment variables. |
 | `terraform-apply-dev.yml` | Manually dispatched `dev` deployment with literal confirmation and GitHub environment approval. |
 | `terraform-apply-prod.yml` | Manually dispatched production deployment after the separate production approval gate. |
-| `terraform-drift.yml` | Scheduled/manual, reviewer-gated dev remote-state drift detection. |
+| `terraform-drift.yml` | Scheduled/manual dev drift detection, using a read-only role that only `main` can assume. |
 
 The live GitHub `dev` environment contains these backend/authentication variables:
 

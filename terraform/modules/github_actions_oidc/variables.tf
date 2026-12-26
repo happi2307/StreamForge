@@ -48,6 +48,11 @@ variable "project_bucket_arns" {
   type        = list(string)
 }
 
+variable "managed_object_arns" {
+  description = "S3 objects Terraform itself uploads, which the drift check has to read."
+  type        = list(string)
+}
+
 variable "worker_role_names" {
   description = "Runtime IAM roles the deployment role may configure and pass to Lambda or Glue."
   type        = list(string)

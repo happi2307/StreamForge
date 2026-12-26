@@ -381,6 +381,7 @@ module "web_console" {
   curated_table           = var.phase3_curated_table_name
   glue_job_name           = var.phase3_glue_job_name
   processor_function_name = var.lambda_function_name
+  event_rule_name         = var.event_rule_name
   enable_warehouse        = true
   aurora_cluster_arn      = module.phase5_serving.cluster_arn
   aurora_secret_arn       = module.phase5_serving.database_secret_arn
@@ -410,6 +411,11 @@ module "github_actions_oidc" {
       "arn:aws:s3:::${module.web_static.access_log_bucket_name}",
     ],
   )
+  managed_object_arns = [
+    "arn:aws:s3:::${module.web_static.bucket_name}/*",
+    "${module.buckets["metadata"].bucket_arn}/glue-assets/*",
+    "${module.buckets["curated"].bucket_arn}/lambda-packages/*",
+  ]
   worker_role_names = [
     var.lambda_role_name,
     var.dashboard_lambda_function_name == "" ? "" : "${var.dashboard_lambda_function_name}-role",

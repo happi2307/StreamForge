@@ -52,14 +52,14 @@ export async function api(path, options = {}) {
 
 /**
  * api() with a short-lived cache, so revisiting a page does not re-query AWS.
- * Session errors are never cached.
+ * Session errors and partly failed results are never cached.
  */
 export async function cachedApi(path, ttlMs = 60_000) {
   const hit = cache.get(path);
   if (hit && Date.now() < hit.expires) return hit.value;
 
   const value = await api(path);
-  cache.set(path, { value, expires: Date.now() + ttlMs });
+  if (!Object.keys(value.errors || {}).length) cache.set(path, { value, expires: Date.now() + ttlMs });
   return value;
 }
 

@@ -105,6 +105,17 @@ def _curation_status(s3_client: Any, bucket: str, batch_id: str) -> str:
     return "WAITING"
 
 
+def _unfinished_status(s3_client: Any, bucket: str, key: str) -> dict[str, str]:
+    """A file without a manifest was either refused as a whole or is still being read."""
+    try:
+        failure = json.loads(s3_client.get_object(Bucket=bucket, Key=f"failed/{key}.json")["Body"].read())
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") not in {"NoSuchKey", "404"}:
+            raise
+        return {"status": "PROCESSING"}
+    return {"status": "FAILED", "reason": failure["reason"]}
+
+
 def get_status(event: dict[str, Any], s3_client: Any) -> dict[str, Any]:
     params = event.get("queryStringParameters") or {}
     key = str(params.get("key", ""))
@@ -121,9 +132,9 @@ def get_status(event: dict[str, Any], s3_client: Any) -> dict[str, Any]:
             .decode("utf-8")
         )
     except ClientError as exc:
-        if exc.response.get("Error", {}).get("Code") in {"NoSuchKey", "404"}:
-            return _response(200, {"status": "PROCESSING", "key": key})
-        raise
+        if exc.response.get("Error", {}).get("Code") not in {"NoSuchKey", "404"}:
+            raise
+        return _response(200, {"key": key, **_unfinished_status(s3_client, metadata_bucket, key)})
 
     if params.get("stage") == "curation":
         return _response(200, {"curation": _curation_status(s3_client, metadata_bucket, manifest["phase1_batch_id"])})

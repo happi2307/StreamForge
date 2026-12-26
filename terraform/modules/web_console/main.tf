@@ -183,6 +183,7 @@ resource "aws_lambda_function" "api" {
         GLUE_DATABASE           = var.glue_database
         ATHENA_WORKGROUP        = var.athena_workgroup
         CURATED_TABLE           = var.curated_table
+        CURATED_PREFIX          = var.curated_prefix
         GLUE_JOB_NAME           = var.glue_job_name
         PROCESSOR_FUNCTION_NAME = var.processor_function_name
         EVENT_RULE_NAME         = var.event_rule_name

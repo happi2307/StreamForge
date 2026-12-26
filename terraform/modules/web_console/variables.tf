@@ -45,6 +45,12 @@ variable "curated_table" {
   default     = "customers_curated"
 }
 
+variable "curated_prefix" {
+  description = "Prefix of the current curated table, so older versions' files are not counted. Empty counts the whole bucket."
+  type        = string
+  default     = ""
+}
+
 variable "glue_job_name" {
   description = "Glue ETL job name shown on the Pipeline page."
   type        = string

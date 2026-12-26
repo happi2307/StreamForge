@@ -61,8 +61,7 @@ but not customer files, and which only code on `main` can assume.
    repo=happi2307/StreamForge
    for name in AWS_REGION TF_STATE_BUCKET TF_STATE_KEY TF_LOCK_TABLE \
      TF_VAR_OWNER TF_VAR_COST_CENTER TF_VAR_KMS_ALIAS_NAME \
-     TF_VAR_KMS_DESCRIPTION TF_VAR_BUCKET_NAME_OVERRIDES \
-     TF_VAR_OPERATIONS_ALERT_EMAIL; do
+     TF_VAR_KMS_DESCRIPTION TF_VAR_BUCKET_NAME_OVERRIDES; do
      gh variable set "$name" --repo "$repo" \
        --body "$(gh variable get "$name" --repo "$repo" --env dev)"
    done
@@ -70,7 +69,11 @@ but not customer files, and which only code on `main` can assume.
      "$(terraform -chdir=terraform/environments/dev output -raw github_actions_drift_role_arn)"
    ```
 
-3. Run "Terraform drift detection" once from the Actions tab.
+   GitHub prints variables in public run logs. `TF_VAR_OPERATIONS_ALERT_EMAIL` is
+   left out for that reason; the check does not need it.
+3. Record the values AWS filled in itself, or the check reports them as drift:
+   `terraform apply -refresh-only`. "Deploy dev" does this on its own.
+4. Run "Terraform drift detection" once from the Actions tab.
 
 ## Promotion flow
 

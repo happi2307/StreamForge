@@ -1,0 +1,2 @@
+# Terraform hashes these files, so a Windows checkout must match a Linux one.
+* text=auto eol=lf

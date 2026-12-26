@@ -239,6 +239,10 @@ async function checkValidation(key) {
         renderResult(status, key);
         return;
       }
+      if (status.status === 'FAILED') {
+        pendingKey = null;
+        throw new Error(`This file could not be processed. ${status.reason}. Fix it and upload it again.`);
+      }
       if (status.status !== 'PROCESSING') throw new Error('The server returned an unexpected batch status.');
       await new Promise((resolve) => setTimeout(resolve, 3_000));
     } while (Date.now() < deadline);

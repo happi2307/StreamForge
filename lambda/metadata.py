@@ -40,6 +40,14 @@ def build_manifest_key(source_key: str, prefix: str = DEFAULT_METADATA_PREFIX) -
     return posixpath.join(*parts)
 
 
+def build_failure_key(source_key: str) -> str:
+    """Where the reason for refusing a whole file is kept.
+
+    Outside the manifest prefix: every manifest there starts the Glue job.
+    """
+    return f"failed/{source_key}.json"
+
+
 def build_processing_manifest(
     *,
     source_bucket: str,

@@ -13,15 +13,18 @@ import portal_api
 
 
 class FakeS3:
-    def __init__(self, manifest: dict[str, object] | None = None) -> None:
+    def __init__(self, manifest: dict[str, object] | None = None, failure: dict[str, str] | None = None) -> None:
         self.manifest = manifest
+        self.failure = failure
         self.presigned: list[dict[str, object]] = []
 
     def generate_presigned_url(self, operation: str, **kwargs: object) -> str:
         self.presigned.append({"operation": operation, **kwargs})
         return f"https://example.test/{operation}/{len(self.presigned)}"
 
-    def get_object(self, **_kwargs: object) -> dict[str, object]:
+    def get_object(self, *, Key: str = "", **_kwargs: object) -> dict[str, object]:
+        if Key.startswith("failed/") and self.failure:
+            return {"Body": io.BytesIO(json.dumps(self.failure).encode("utf-8"))}
         if self.manifest is None:
             raise ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
         return {"Body": io.BytesIO(json.dumps(self.manifest).encode("utf-8"))}
@@ -186,3 +189,15 @@ def test_warehouse_wake_up_is_not_cached_as_a_failure(monkeypatch) -> None:
     assert portal_api.warehouse({}, None)["state"] == "READY"
     assert portal_api.warehouse({}, None)["state"] == "READY"
     assert client.calls == 3
+
+
+def test_status_says_why_a_file_was_refused(monkeypatch) -> None:
+    monkeypatch.setenv("METADATA_BUCKET", "metadata")
+    monkeypatch.setenv("METADATA_PREFIX", "metadata")
+
+    response = dashboard_api.get_status(
+        _event(key="uploads/user-123/input.csv"), FakeS3(failure={"reason": "The file is empty"})
+    )
+
+    payload = json.loads(response["body"])
+    assert (payload["status"], payload["reason"]) == ("FAILED", "The file is empty")

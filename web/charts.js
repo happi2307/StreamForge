@@ -218,10 +218,14 @@ export function lineChart({ title, series, labels, format = (v) => String(v), ax
   const pad = { top: 14, right: 16, bottom: 34, left: 52 };
   const plotW = width - pad.left - pad.right;
   const plotH = height - pad.top - pad.bottom;
-  const max = niceMax(Math.max(...usable.flatMap((s) => s.values), 1));
+  const values = usable.flatMap((s) => s.values);
+  const max = niceMax(Math.max(...values, 1));
+  // Refunds can push a day below zero.
+  const lowest = Math.min(...values, 0);
+  const min = lowest < 0 ? -niceMax(-lowest) : 0;
   const count = Math.max(...usable.map((s) => s.values.length));
   const xAt = (i) => pad.left + (count === 1 ? plotW / 2 : (plotW * i) / (count - 1));
-  const yAt = (v) => pad.top + plotH - (v / max) * plotH;
+  const yAt = (v) => pad.top + plotH - ((v - min) / (max - min)) * plotH;
 
   const root = svg('svg', {
     class: 'chart', viewBox: `0 0 ${width} ${height}`,
@@ -233,7 +237,7 @@ export function lineChart({ title, series, labels, format = (v) => String(v), ax
     root.append(svg('line', { x1: pad.left, x2: width - pad.right, y1: y, y2: y, stroke: GRID, 'stroke-width': 1 }));
     root.append(svg('text', {
       x: pad.left - 8, y: y + 4, fill: INK_MUTED, 'font-size': 10, 'text-anchor': 'end',
-    }, document.createTextNode(axisFormat(Math.round(max - (max * i) / 4)))));
+    }, document.createTextNode(axisFormat(Math.round(max - ((max - min) * i) / 4)))));
   }
 
   usable.forEach((s, index) => {

@@ -19,6 +19,7 @@ import os
 import re
 import time
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterable
 
@@ -176,7 +177,9 @@ def _user_objects(event: dict[str, Any], s3: Any, zone: str, bucket: str) -> lis
         def owned(key: str) -> bool:
             return any(part.startswith("batch-") and part[6:] in batches for part in key.split("/"))
 
-        return _list_objects(s3, bucket, keep=owned)
+        # Older versions of the curated table keep their files beside the current one.
+        prefix = _env("CURATED_PREFIX").strip("/") if zone == "curated" else ""
+        return _list_objects(s3, bucket, f"{prefix}/" if prefix else "", keep=owned)
     if zone == "metadata":
         return _list_objects(s3, bucket, f"{_env('METADATA_PREFIX', 'metadata').strip('/')}/{owner}")
     return _list_objects(s3, bucket, owner)
@@ -622,8 +625,7 @@ def _run_health(runs: float, failures: float, noun: str) -> tuple[str, str]:
     return "idle", f"No {noun} {window}"
 
 
-def _component_health(name: str, noun: str) -> dict[str, str]:
-    counts = _health_counts().get(name)
+def _component_health(counts: dict[str, float] | None, noun: str) -> dict[str, str]:
     if counts is None:
         return {"status": "unknown", "detail": "CloudWatch could not be read"}
     runs = counts["successes"] + counts["failures"] if "successes" in counts else counts["runs"]
@@ -656,8 +658,7 @@ def _glue_health() -> dict[str, str]:
     return {"status": status, "detail": f"Latest run of {job_name}: {state.lower()}"}
 
 
-def _aurora_health() -> dict[str, str]:
-    counts = _health_counts().get("aurora")
+def _aurora_health(counts: dict[str, float] | None) -> dict[str, str]:
     if counts is None:
         return {"status": "unknown", "detail": "CloudWatch could not be read"}
     if not counts["capacity"]:
@@ -670,6 +671,8 @@ def pipeline(event: dict[str, Any], s3: Any) -> dict[str, Any]:
     total = sum(int(m.get("total_records", 0) or 0) for m in manifests)
     valid = sum(int(m.get("valid_records", 0) or 0) for m in manifests)
 
+    # Read once: a failed read is not cached, and each retry eats into the timeout.
+    health = _health_counts()
     durations = [float(m["execution_duration_ms"]) for m in manifests if m.get("execution_duration_ms")]
 
     components = [
@@ -677,13 +680,13 @@ def pipeline(event: dict[str, Any], s3: Any) -> dict[str, Any]:
             "name": "Phase 1 Lambda",
             "service": "AWS Lambda",
             "role": "Validates and splits every uploaded CSV",
-            **_component_health("validator", "runs"),
+            **_component_health(health.get("validator"), "runs"),
         },
         {
             "name": "EventBridge",
             "service": "Amazon EventBridge",
             "role": "Routes raw-bucket object events to the validator",
-            **_component_health("events", "deliveries"),
+            **_component_health(health.get("events"), "deliveries"),
         },
         {
             "name": "Glue ETL",
@@ -695,7 +698,7 @@ def pipeline(event: dict[str, Any], s3: Any) -> dict[str, Any]:
             "name": "Athena",
             "service": "Amazon Athena",
             "role": "SQL over the curated dataset",
-            **_component_health("athena", "queries"),
+            **_component_health(health.get("athena"), "queries"),
         },
     ]
     if _env("AURORA_CLUSTER_ARN") and _env("AURORA_SECRET_ARN"):
@@ -703,7 +706,7 @@ def pipeline(event: dict[str, Any], s3: Any) -> dict[str, Any]:
             "name": "Aurora PostgreSQL",
             "service": "Amazon RDS",
             "role": "Relational serving layer, queried read-only by the Warehouse page",
-            **_aurora_health(),
+            **_aurora_health(health.get("aurora")),
         })
 
     return {
@@ -743,8 +746,7 @@ ANALYTICS_QUERIES = {
 }
 
 
-def _run_athena(query: str) -> list[dict[str, Any]]:
-    athena = _client("athena")
+def _run_athena(athena: Any, query: str) -> list[dict[str, Any]]:
     workgroup = _env("ATHENA_WORKGROUP")
     database = _env("GLUE_DATABASE")
     if not workgroup or not database:
@@ -792,15 +794,26 @@ def analytics(event: dict[str, Any], s3: Any) -> dict[str, Any]:
 
     def load() -> dict[str, Any]:
         results: dict[str, Any] = {"table": table, "sections": {}, "errors": {}}
-        for name, template in ANALYTICS_QUERIES.items():
+        athena = _client("athena")
+        # Together, because one after another they can outlast the Lambda's timeout.
+        with ThreadPoolExecutor(len(ANALYTICS_QUERIES)) as pool:
+            running = {
+                name: pool.submit(_run_athena, athena, template.format(table=f'"{table}"', owned=owned))
+                for name, template in ANALYTICS_QUERIES.items()
+            }
+        for name, query in running.items():
             try:
-                results["sections"][name] = _run_athena(template.format(table=f'"{table}"', owned=owned))
+                results["sections"][name] = query.result()
             except (RuntimeError, ClientError) as exc:
                 # One failing query should not blank the whole dashboard.
                 results["errors"][name] = str(exc)
         return results
 
-    return _cached(f"analytics:{user_prefix(event)}", load, ttl=300)
+    key = f"analytics:{user_prefix(event)}"
+    result = _cached(key, load, ttl=300)
+    if result["errors"]:
+        _CACHE.pop(key, None)
+    return result
 
 
 # ---------------------------------------------------------------------------

@@ -8,7 +8,7 @@
  */
 
 import { cachedApi } from '../api.js';
-import { pageHeader, panel, cardGrid, statCard, table, stateBlock, el, formatNumber, formatMoney } from '../ui.js';
+import { pageHeader, panel, cardGrid, statCard, table, stateBlock, el, formatNumber, formatMoney, formatMoneyCompact } from '../ui.js';
 import { barChart, lineChart } from '../charts.js';
 
 const number = (value) => (value === null || value === undefined || value === '' ? 0 : Number(value));
@@ -46,7 +46,8 @@ export async function render(target) {
     target.append(panel('Revenue by sales category', [
       barChart({
         data: byCategory.map((r) => ({ label: r.sales_category || 'uncategorised', value: number(r.revenue) })),
-        format: (v) => formatMoney(v),
+        format: formatMoney,
+        axisFormat: formatMoneyCompact,
       }),
       table(
         [
@@ -66,7 +67,8 @@ export async function render(target) {
       lineChart({
         labels,
         series: [{ label: 'Revenue', values: byDay.map((r) => number(r.revenue)) }],
-        format: (v) => formatMoney(v),
+        format: formatMoney,
+        axisFormat: formatMoneyCompact,
       }) || stateBlock('empty', 'Not enough partitions to plot a trend.'),
     ]));
   }

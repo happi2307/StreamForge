@@ -379,6 +379,7 @@ module "web_console" {
   glue_database           = module.phase2_analytics.glue_database_name
   athena_workgroup        = var.phase3_athena_workgroup_name
   curated_table           = var.phase3_curated_table_name
+  curated_prefix          = var.phase3_curated_prefix
   glue_job_name           = var.phase3_glue_job_name
   processor_function_name = var.lambda_function_name
   event_rule_name         = var.event_rule_name

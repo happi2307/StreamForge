@@ -129,3 +129,20 @@ def test_handler_requires_env_buckets(monkeypatch: pytest.MonkeyPatch) -> None:
 
     with pytest.raises(ValueError, match="CLEAN_BUCKET"):
         handler.lambda_handler(_event(), context=_FakeContext())
+
+
+@pytest.mark.parametrize(("body", "reason"), [
+    (b"   ", "The file is empty"),
+    (b"customer_id,name,sales\n1,Ann,5\n", "Missing required columns: email"),
+    ("customer_id,name,email,sales\n1,Zoë,z@example.com,5\n".encode("cp1252"), "The file is not saved as UTF-8 text"),
+])
+def test_a_refused_file_leaves_its_reason_outside_the_manifests(monkeypatch, body, reason) -> None:
+    client = _FakeS3Client(body)
+    _patch_client(monkeypatch, client)
+
+    with pytest.raises(ValueError):
+        handler.lambda_handler(_event(key="uploads/u/a.csv"), context=_FakeContext())
+
+    # Anything under metadata/ would start the Glue job on a file with no clean rows.
+    assert list(client.puts) == [("dataflow-metadata", "failed/uploads/u/a.csv.json")]
+    assert json.loads(client.puts.popitem()[1]) == {"reason": reason}

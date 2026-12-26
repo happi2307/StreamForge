@@ -21,6 +21,7 @@ try:  # Support both Lambda (flat) and local package imports.
     from metadata import (
         DEFAULT_METADATA_PREFIX,
         DEFAULT_PHASE1_PIPELINE_VERSION,
+        build_failure_key,
         build_manifest_key,
         build_processing_manifest,
         extract_event_timestamp,
@@ -36,6 +37,7 @@ except ImportError:  # pragma: no cover - exercised only outside the package
     metadata = importlib.import_module("lambda.metadata")
     DEFAULT_METADATA_PREFIX = metadata.DEFAULT_METADATA_PREFIX
     DEFAULT_PHASE1_PIPELINE_VERSION = metadata.DEFAULT_PHASE1_PIPELINE_VERSION
+    build_failure_key = metadata.build_failure_key
     build_manifest_key = metadata.build_manifest_key
     build_processing_manifest = metadata.build_processing_manifest
     extract_event_timestamp = metadata.extract_event_timestamp
@@ -112,6 +114,21 @@ def _write_manifest(client: Any, bucket: str, key: str, manifest: dict[str, Any]
     )
 
 
+def _split_rows(body: bytes) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Validate a whole file. A ``ValueError`` message is shown to the uploader."""
+    if not body.strip():
+        raise ValueError("The file is empty")
+    try:
+        data = read_customer_csv(io.BytesIO(body))
+    except pd.errors.EmptyDataError as exc:
+        raise ValueError("The file contains no CSV data") from exc
+    except pd.errors.ParserError as exc:
+        raise ValueError("The file is not a valid CSV") from exc
+    except UnicodeDecodeError as exc:
+        raise ValueError("The file is not saved as UTF-8 text") from exc
+    return validate_and_split(data)
+
+
 def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, int]:
     """Handle an S3 object-created event delivered by EventBridge."""
     start = time.perf_counter()
@@ -133,23 +150,17 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, int]:
 
         response = client.get_object(Bucket=source_bucket, Key=key)
         body = response["Body"].read()
-        if not body.strip():
-            raise ValueError(f"Object {key} is empty")
-
         try:
-            data = read_customer_csv(io.BytesIO(body))
-        except pd.errors.EmptyDataError as exc:
-            raise ValueError(f"Object {key} contains no parseable CSV data") from exc
-        except pd.errors.ParserError as exc:
-            raise ValueError(f"Object {key} is not valid CSV") from exc
-
-        clean, rejected = validate_and_split(data)
+            clean, rejected = _split_rows(body)
+        except ValueError as exc:
+            _write_manifest(client, metadata_bucket, build_failure_key(key), {"reason": str(exc)})
+            raise
 
         _write_csv(client, clean_bucket, key, clean)
         _write_csv(client, rejected_bucket, key, rejected)
 
         stats = {
-            "total_records": int(len(data)),
+            "total_records": int(len(clean) + len(rejected)),
             "valid_records": int(len(clean)),
             "invalid_records": int(len(rejected)),
         }

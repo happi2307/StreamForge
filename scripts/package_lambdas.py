@@ -43,7 +43,9 @@ def add_file(archive: ZipFile, source: Path, name: str) -> None:
 
 def add_tree(archive: ZipFile, source: Path) -> None:
     """Add a directory to an archive with deterministic member ordering."""
-    for file_path in sorted(path for path in source.rglob("*") if path.is_file()):
+    # Windows sorts paths without regard to case, so compare them as text.
+    files = sorted((path for path in source.rglob("*") if path.is_file()), key=lambda path: path.as_posix())
+    for file_path in files:
         relative_path = file_path.relative_to(source)
         if (
             EXCLUDED_RUNTIME_DIRECTORIES.intersection(relative_path.parts)

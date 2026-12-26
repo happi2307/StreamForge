@@ -184,6 +184,7 @@ test('formatMoneyCompact fits a chart axis', () => {
   assert.strictEqual(formatMoneyCompact(0), '$0');
   assert.strictEqual(formatMoneyCompact(75000), '$75K');
   assert.strictEqual(formatMoneyCompact(1500000), '$1.5M');
+  assert.strictEqual(formatMoneyCompact(2250000), '$2.25M');
 });
 
 test('formatMoney renders two decimal places', () => {
@@ -231,4 +232,26 @@ test('any rejection drops at least one strand from the row stream', () => {
   assert.strictEqual(rejectedStrands(0.0001), 1);
   assert.strictEqual(rejectedStrands(0.25), 10);
   assert.strictEqual(rejectedStrands(1), 40);
+});
+
+test('a day of refunds stays inside the line chart', async () => {
+  globalThis.document.createElementNS = (_ns, tag) => document.createElement(tag);
+  const { lineChart } = await import('./charts.js');
+  const chart = lineChart({ labels: ['a', 'b'], series: [{ label: 'Revenue', values: [300, -420] }] });
+  const [best, refund] = chart.findAll('circle').map((c) => Number(c.attributes.cy));
+  assert.ok(best >= 14 && best < refund && refund <= 196, `${best}, ${refund}`);
+  const labels = chart.findAll('text').map((t) => t.textContent);
+  assert.deepEqual([labels[0], labels[4]], ['300', '-500']);
+});
+
+test('a partly failed result is fetched again', async () => {
+  const replies = [{ errors: { summary: 'throttled' } }, { errors: {} }];
+  let requests = 0;
+  globalThis.window = { STREAMFORGE_CONFIG: {}, StreamForge: { token: () => 'token', signOut() {} } };
+  globalThis.fetch = async () => { requests += 1; return { ok: true, status: 200, json: async () => replies.shift() }; };
+  const { cachedApi } = await import('./api.js');
+  await cachedApi('/api/test');
+  await cachedApi('/api/test');
+  await cachedApi('/api/test');
+  assert.equal(requests, 2);
 });

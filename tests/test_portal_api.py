@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import threading
 from datetime import datetime, timezone
 
 import pytest
@@ -90,7 +91,8 @@ def lake(monkeypatch) -> LakeS3:
 @pytest.fixture
 def athena(monkeypatch) -> list[str]:
     queries: list[str] = []
-    monkeypatch.setattr(portal_api, "_run_athena", lambda query: queries.append(query) or [])
+    monkeypatch.setattr(portal_api, "_run_athena", lambda _client, query: queries.append(query) or [])
+    monkeypatch.setattr(portal_api, "_client", lambda _service: None)
     return queries
 
 
@@ -170,8 +172,10 @@ class Aws:
 
     def __init__(self, readings=None, glue_state=None, error=None) -> None:
         self.readings, self.glue_state, self.error = readings or {}, glue_state, error
+        self.metric_reads = 0
 
     def get_metric_data(self, *, MetricDataQueries, **_kwargs):
+        self.metric_reads += 1
         if self.error:
             raise self.error
         results = []
@@ -243,7 +247,9 @@ def test_a_glue_job_in_progress_is_running(health) -> None:
     ClientError({"Error": {"Code": "AccessDenied"}}, "GetMetricData"), NoRegionError(),
 ])
 def test_unreadable_health_is_unknown_never_healthy(health, error) -> None:
-    assert {status for status, _ in health(Aws(error=error)).values()} == {"unknown"}
+    aws = Aws(error=error)
+    assert {status for status, _ in health(aws).values()} == {"unknown"}
+    assert aws.metric_reads == 1
 
 
 def test_unconfigured_components_are_unknown(monkeypatch, health) -> None:
@@ -252,3 +258,32 @@ def test_unconfigured_components_are_unknown(monkeypatch, health) -> None:
     statuses = health(Aws({("AWS/Lambda", "Invocations"): [1.0]}))
     assert statuses["EventBridge"][0] == statuses["Glue ETL"][0] == "unknown"
     assert statuses["Phase 1 Lambda"][0] == "healthy"
+
+
+# -- Analytics and curated files --------------------------------------------
+
+def test_analytics_queries_run_together_and_failures_are_retried(lake, monkeypatch) -> None:
+    everyone = threading.Barrier(len(portal_api.ANALYTICS_QUERIES), timeout=5)
+    failing = [True]
+
+    def run(_client, query):
+        everyone.wait()  # Breaks unless every query is running at once.
+        if failing[0] and "LIMIT 10" in query:
+            raise RuntimeError("throttled")
+        return [{"revenue": "1"}]
+
+    monkeypatch.setattr(portal_api, "_client", lambda _service: None)
+    monkeypatch.setattr(portal_api, "_run_athena", run)
+
+    first = portal_api.analytics(_event(), lake)
+    assert first["errors"] == {"top_customers": "throttled"} and len(first["sections"]) == 3
+    failing[0] = False
+    assert portal_api.analytics(_event(), lake)["errors"] == {}
+    monkeypatch.setattr(portal_api, "_run_athena", None)  # A complete result is served from the cache.
+    assert len(portal_api.analytics(_event(), lake)["sections"]) == 4
+
+
+def test_files_of_an_older_curated_table_are_not_counted(lake, monkeypatch) -> None:
+    lake._put("curated", f"customers-v2/year=2026/month=12/day=25/batch-{ALICE_BATCH}/part-0.parquet")
+    monkeypatch.setenv("CURATED_PREFIX", "customers-v3")
+    assert portal_api.dashboard(_event(), lake)["curated_objects"] == 1

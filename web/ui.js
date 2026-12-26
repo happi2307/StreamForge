@@ -153,6 +153,6 @@ export function formatMoney(value) {
 /** Short amounts for chart axes, where "$1,500,000.00" would not fit. */
 export function formatMoneyCompact(value) {
   return new Intl.NumberFormat('en-US', {
-    style: 'currency', currency: 'USD', notation: 'compact', minimumFractionDigits: 0, maximumFractionDigits: 1,
+    style: 'currency', currency: 'USD', notation: 'compact', minimumFractionDigits: 0, maximumFractionDigits: 2,
   }).format(value);
 }

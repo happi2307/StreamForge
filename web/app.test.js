@@ -208,3 +208,14 @@ test('rejection reasons are listed most common first and cleared for the next ba
     assert.deepEqual(rows(), []);
   }
 });
+
+test('a refused file shows its reason and cannot be checked again', async () => {
+  const { context, elements } = loadApp(jwt(3600));
+  context.fetch = async () => ({
+    ok: true, status: 200, json: async () => ({ status: 'FAILED', reason: 'Missing required columns: email' }),
+  });
+  await context.checkValidation('uploads/test/file.csv');
+  assert.match(elements.get('#message').textContent, /Missing required columns: email/);
+  assert.match(elements.get('#status-region').className, /is-error/);
+  assert.equal(elements.get('#retry-status').hidden, true);
+});

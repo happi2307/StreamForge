@@ -46,7 +46,7 @@ jobs:
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: 1.14.8
-          # The wrapper reports exit code 2, "drift found", as success.
+          # The wrapper adds its own lines to the JSON output read below.
           terraform_wrapper: false
       - uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -55,11 +55,12 @@ jobs:
       - run: terraform init -reconfigure -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" -backend-config="key=${{ vars.TF_STATE_KEY }}" -backend-config="region=${{ vars.AWS_REGION }}" -backend-config="dynamodb_table=${{ vars.TF_LOCK_TABLE }}" -backend-config="encrypt=true"
       - name: Compare AWS with the recorded state
         run: |
-          code=0
           # The role cannot write the lock, and a refresh-only plan saves nothing.
-          terraform plan -refresh-only -input=false -lock=false -detailed-exitcode || code=$?
-          case "$code" in
-            0) echo "No drift." >> "$GITHUB_STEP_SUMMARY" ;;
-            2) echo "::error title=Drift found::AWS no longer matches the recorded state. See the plan above." ; exit 1 ;;
-            *) echo "::error title=Drift check could not run::Terraform failed before it could compare anything." ; exit 1 ;;
-          esac
+          terraform plan -refresh-only -input=false -lock=false -out=drift.tfplan
+          terraform show -json drift.tfplan > drift.json
+          # Not -detailed-exitcode: after a normal apply it reports drift even when nothing changed.
+          python -c 'import json, sys; sys.exit("\n".join(r["address"] for r in json.load(open("drift.json", encoding="utf-8")).get("resource_drift", [])) or 0)' || {
+            echo "::error title=Drift found::AWS no longer matches the recorded state. See the plan above."
+            exit 1
+          }
+          echo "No drift." >> "$GITHUB_STEP_SUMMARY"

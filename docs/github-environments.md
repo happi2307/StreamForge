@@ -42,8 +42,8 @@ literal confirmation value `deploy-prod`.
 `terraform-drift.yml` packages the same Lambda archives, then runs a
 `terraform plan -refresh-only`. This detects remote state drift without
 reporting runner-specific static-asset paths as configuration changes. The run
-fails with "Drift found" when AWS differs from the state, and with "Drift check
-could not run" for any other error.
+fails with "Drift found" when AWS differs from the state, and with Terraform's
+own message for any other error.
 
 ## Setting up the drift check
 

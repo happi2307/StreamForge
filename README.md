@@ -80,6 +80,12 @@ survive into the clean output.
 Twelve pages, built as plain ES modules with no build step and no
 `node_modules`.
 
+![Dashboard page showing files processed, rows processed, validation pass rate and rejected rows](docs/images/portal-dashboard.png)
+
+![Metadata page listing the manifest for each processed batch](docs/images/portal-metadata.png)
+
+_Screenshots from fully local mode, using the files in `sample_data/`._
+
 | Page | Reads |
 |---|---|
 | **Dashboard** | Platform totals and daily processing, from the lineage manifests |
